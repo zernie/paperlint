@@ -230,7 +230,9 @@ it("IV. THE ACCEPTANCE CRITERION OF THE EXTRACTION: no consumer-specific path an
   // The personal half therefore lives in the CONSUMER, where those strings already are, and runs
   // over `node_modules/<this package>` from there. That is rule T3 of the extraction plan, and
   // this is the measurement that made it non-negotiable rather than merely tidy.
-  const FORBIDDEN = ["migratsiya"];
+  // Guards: no path of the first consumer's layout (its top-level folders, its paper-research
+  // folder, its upload script) in any shipped text, prose included.
+  const FORBIDDEN = ["migratsiya", "idei/", "papers/research/", "osf_upload"];
   const SELF = fileURLToPath(import.meta.url);
   const skipDirs = new Set(["node_modules", ".git", "fixtures"]);
   const offenders = [];
@@ -243,7 +245,7 @@ it("IV. THE ACCEPTANCE CRITERION OF THE EXTRACTION: no consumer-specific path an
         continue;
       }
       if (p === SELF) continue;
-      if (!/\.(mjs|js|ts|json|tex|sh)$/.test(entry)) continue;
+      if (!/\.(mjs|js|ts|json|tex|sh|md)$/.test(entry)) continue;
       let text;
       try {
         text = readFileSync(p, "utf8");

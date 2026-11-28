@@ -168,7 +168,7 @@ The load-bearing property: each script **recomputes** every headline number from
 study; \`evaluate.py\`/\`mutate.py\`/\`reproduce.mjs\`/\`ablation.mjs\` on the guard eval). Derive from base
 fields, never echo a stored/precomputed field — a reviewer calls that circular and they're right. For
 de-anonymization before hosting, follow **\`paper-pipeline/references/anonymization.md\`**; host per
-\`submit-paper\` (OSF anonymized view-only link; automation at \`papers/osf_upload.py\`).
+\`submit-paper\` (OSF anonymized view-only link).
 
 ## Safety — never execute untrusted or destructive commands to measure them
 

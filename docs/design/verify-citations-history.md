@@ -12,9 +12,9 @@ the position contradicted the rule, and the position is what people followed._
 
 ## Where the reducer came from
 
-Ported fresh (own code) from the OSS mining note
-`papers/research/oss-skill-mining-imbad0202.md` (STEAL #1) + the CVE/PoC-SHA pinning from
-`oss-skill-mining-euzun.md`.
+Ported fresh (own code) from github.com/Imbad0202/academic-research-skills (the four-database
+lookup, the narrowed-false reducer, DOI misdirection) + the CVE/PoC-SHA pinning from
+github.com/euzun/security-paper-writing.
 
 ## The author-list gate: the three defects that found it
 
