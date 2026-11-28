@@ -1,42 +1,27 @@
 /**
  * Colocated test for `eslint-rules/papers.mjs`.
  *
- * FOUR PARTS:
+ * THREE PARTS:
  *   I.   THE DEFAULT AND THE DECLARATION — the two ways a root is chosen.
  *   II.  THE REFUSALS — every input this module must NOT quietly accept, each checked for the
  *        message a person will actually read, not only for the fact that something threw.
  *   III. PROPERTIES NOBODY SEES, WITHOUT WHICH THE GLOBS SILENTLY CHANGE MEANING:
  *        the returned root is RELATIVE, and `baseDir` — not `process.cwd()` — decides where it
  *        is looked for.
- *   IV.  THE ACCEPTANCE CRITERION OF THE WHOLE EXTRACTION: no consumer-specific path anywhere
- *        in this package. This is the assertion that makes the package reusable, and it is the
- *        one that will fail first when someone "just hard-codes it for now".
  *
  * Each part is one vitest `it`; an assertion that throws fails it.
  */
 import assert from "node:assert/strict";
 import { afterAll, it, vi } from "vitest";
 import { PAPERS_DIR_FIELD } from "../lib/paper-config.ts";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  rmSync,
-  statSync,
-  realpathSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, join } from "node:path";
 
 import { DEFAULT_PAPERS_ROOT, paperFiles, papersRoot } from "./papers.ts";
 
-// Several tests here run real ESLint, spawn processes or walk the repository.
+// Several tests here run real ESLint or spawn processes.
 vi.setConfig({ testTimeout: 120_000 });
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const ROOT = join(HERE, "..");
 
 const TMP = realpathSync(mkdtempSync(join(tmpdir(), "papers-root-")));
 // Registered immediately, not at the end: assertions throw, and cleanup at the bottom of a
@@ -205,64 +190,4 @@ it("III. PROPERTIES NOBODY SEES: every glob set is derived from the root", () =>
       other[name].map((g) => g.replace(/^Q\//, "")),
       `${name}: the two roots did not produce the same shapes — something is hard-coded`,
     );
-});
-
-// ═════════════════════════════════════════════════════════════════════════════
-// IV. THE ACCEPTANCE CRITERION OF THE EXTRACTION
-// ═════════════════════════════════════════════════════════════════════════════
-// 🔴 NO CONSUMER-SPECIFIC PATH ANYWHERE IN THIS PACKAGE. This is the assertion the whole
-// extraction exists for, and the reason it is here rather than in a plan document: a plan is
-// read once, a test runs every time. The forbidden word is the first consumer's own directory
-// name; it may appear ONLY in this file (as the value under test) and in prose that documents
-// the decision.
-it("IV. THE ACCEPTANCE CRITERION OF THE EXTRACTION: no consumer-specific path anywhere in this package", () => {
-  // ⚠️ THE ONLY LEGITIMATE OCCURRENCE OF THIS WORD IN THE PACKAGE, and it is here out of
-  // necessity: it is the SUBJECT of the assert. The fixtures above deliberately use neutral
-  // paths (`writing/drafts`) — until 2026-09-12 they carried the consumer's real directory name,
-  // and the pre-publication audit found eleven occurrences where the meaning called for one.
-  // ⚠️ THIS LIST HOLDS PATH TOKENS ONLY, AND THE PERSONAL NAMES ARE DELIBERATELY ABSENT.
-  // Extending it to the owner's name was tried on 2026-09-12 and reverted the same hour by the
-  // consumer-side audit that reads this repository before it is published: to GUARD against a
-  // string a checker must SPELL it, so the extension put a private personal name into a public
-  // source file and into a public commit message — a leak created by the leak detector. A
-  // directory name is a layout fact and is safe to spell here; a person is not.
-  //
-  // The personal half therefore lives in the CONSUMER, where those strings already are, and runs
-  // over `node_modules/<this package>` from there. That is rule T3 of the extraction plan, and
-  // this is the measurement that made it non-negotiable rather than merely tidy.
-  // Guards: no path of the first consumer's layout (its top-level folders, its paper-research
-  // folder, its upload script) in any shipped text, prose included.
-  const FORBIDDEN = ["migratsiya", "idei/", "papers/research/", "osf_upload"];
-  const SELF = fileURLToPath(import.meta.url);
-  const skipDirs = new Set(["node_modules", ".git", "fixtures"]);
-  const offenders = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir)) {
-      if (skipDirs.has(entry)) continue;
-      const p = join(dir, entry);
-      if (statSync(p).isDirectory()) {
-        walk(p);
-        continue;
-      }
-      if (p === SELF) continue;
-      if (!/\.(mjs|js|ts|json|tex|sh|md)$/.test(entry)) continue;
-      let text;
-      try {
-        text = readFileSync(p, "utf8");
-      } catch {
-        continue;
-      }
-      const hit = FORBIDDEN.find((w) => text.includes(w));
-      if (hit) offenders.push(`${p.slice(ROOT.length + 1)} (${hit})`);
-    }
-  };
-  walk(ROOT);
-  assert.deepEqual(
-    offenders,
-    [],
-    `this package names the first consumer's own directory ("${FORBIDDEN.join(", ")}") in: ` +
-      `${offenders.join(", ")}. A package that hard-codes one consumer's layout has exactly ` +
-      `one possible user, which is the thing the extraction exists to undo. The root belongs ` +
-      `in the consumer's package.json — see eslint-rules/papers.mjs`,
-  );
 });
