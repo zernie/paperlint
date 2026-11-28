@@ -26,7 +26,7 @@
  *              consumer declares nothing at all for this carrier
  *
  * ── WHAT WAS MEASURED AND KILLED, so it is not proposed again ───────────────
- * (full measurements: consumer repo, `idei/paper-pipeline-extraction/`, 2026-09-11)
+ * (full measurements: in the consumer repository, 2026-09-11)
  *
  *   A SYMLINK (`papers -> <the real directory>`) plus a hard-coded default, no config at all.
  *     ESLint does NOT descend into a symlinked directory when walking `.`: the run reported

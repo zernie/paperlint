@@ -5,8 +5,7 @@
  * Provenance: design ported (reimplemented fresh — no source copied) from
  * github.com/Imbad0202/academic-research-skills (CC BY-NC): the 4-DB lookup +
  * narrowed-false reducer + DOI-misdirection. CVE / PoC-commit-SHA pinning design
- * from github.com/euzun/security-paper-writing (MIT). Poach backlog for later
- * rounds: papers/research/oss-skill-mining-imbad0202.md.
+ * from github.com/euzun/security-paper-writing (MIT).
  *
  * Turns the LLM cite-check (SKILL.md, prose) into a reproducible artifact: for
  * every citation it hits four real academic databases (Crossref, OpenAlex,
@@ -23,10 +22,6 @@
  * The "narrowed-false" rule is the whole point: a title you simply can't find is
  * NOT evidence of fabrication → unresolvable. Only a resolvable *identifier* that
  * provably fails, or a DOI that lands on the wrong paper, is fabrication → false.
- *
- * Design ported (fresh original code, no source copied) from the OSS mining note
- * papers/research/oss-skill-mining-imbad0202.md (STEAL #1), plus the
- * CVE / PoC-SHA pinning discipline from oss-skill-mining-euzun.md (§4a).
  *
  * Architecture: the PURE reducer (reduceVerdict / classifyResolver / checkNvd /
  * checkCommit + the string helpers) is separated from the live HTTP layer, so the

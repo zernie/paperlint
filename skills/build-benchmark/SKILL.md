@@ -5,7 +5,7 @@ context: fork
 allowed-tools: [Read, Write, Edit, Grep, Glob, Bash, Agent]
 ---
 
-<!-- vigiles:sha256:d4f703ce6391c49c compiled from skills/build-benchmark/SKILL.md.spec.ts -->
+<!-- vigiles:sha256:4db1b88d657c1b3c compiled from skills/build-benchmark/SKILL.md.spec.ts -->
 
 # build-benchmark — the study + the artifact reviewers can run
 
@@ -154,7 +154,7 @@ The load-bearing property: each script **recomputes** every headline number from
 study; `evaluate.py`/`mutate.py`/`reproduce.mjs`/`ablation.mjs` on the guard eval). Derive from base
 fields, never echo a stored/precomputed field — a reviewer calls that circular and they're right. For
 de-anonymization before hosting, follow **`paper-pipeline/references/anonymization.md`**; host per
-`submit-paper` (OSF anonymized view-only link; automation at `papers/osf_upload.py`).
+`submit-paper` (OSF anonymized view-only link).
 
 ## Safety — never execute untrusted or destructive commands to measure them
 
