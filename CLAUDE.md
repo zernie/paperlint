@@ -1,4 +1,4 @@
-<!-- vigiles:sha256:200adefe60a1fc65 compiled from CLAUDE.md.spec.ts -->
+<!-- vigiles:sha256:e3517e205d857e45 compiled from CLAUDE.md.spec.ts -->
 
 # CLAUDE.md
 
@@ -108,7 +108,7 @@ Before writing machinery, **run the thing you are about to replace and paste its
 
 ### Paperlint Serves Every Field
 
-**Guidance only** — paperlint is for a paper in any field of research, not only computer science. The core (the build, the default-set rules, `paperlint init`) assumes no field, and a source that indexes one field only (DBLP covers computer science) never decides a default finding. What suits one field better (computer-science venue presets, an ACL template check, the agent-experiment study skills) is welcome as an optional preset, set or skill that names its field and stays silent on a paper outside it. A part of the core that quietly assumes computer science is a defect, tracked by an issue under #726. The author decided this on 2026-11-30.
+**Guidance only** — paperlint is for a paper in any field of research, not only computer science. Its field-neutral base (the build, the default-set rules, `paperlint init`) assumes no field, and a default-set rule does not rest its verdict on a source that indexes one field only: `paper/author-list` does today (DBLP covers computer science), a known gap under #726. What fits one field better (a computer-science venue preset, the ACL template preset `paperlint:acl-latex`, the agent-experiment study skills) names its field and applies only when the paper selects it (`extends`, a `rules` entry, an invoked skill); a paper that does not select it gets nothing from it. Any other place where the base quietly assumes computer science is a defect, tracked by an issue under #726. The author decided this on 2026-11-30.
 
 ### An Optional Tool Stays Out Of The Way
 
