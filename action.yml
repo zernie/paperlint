@@ -78,7 +78,7 @@ runs:
     # only network hop in this action and a slow mirror once cost a caller 14 minutes.
     - name: texcount (for a CONSUMER's texcount/* rules — this package ships none)
       if: inputs.texcount == 'true'
-      uses: awalsh128/cache-apt-pkgs-action@v1
+      uses: awalsh128/cache-apt-pkgs-action@v2
       with:
         packages: texlive-extra-utils
         version: "1.0"
