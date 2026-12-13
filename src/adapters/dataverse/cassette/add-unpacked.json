@@ -1,0 +1,19 @@
+{
+  "status": "OK",
+  "data": {
+    "files": [
+      {
+        "label": "README.md",
+        "dataFile": {
+          "id": 900003,
+          "filename": "README.md",
+          "filesize": 15,
+          "checksum": {
+            "type": "MD5",
+            "value": "0f343b0931126a20f133d67c2b018a3b"
+          }
+        }
+      }
+    ]
+  }
+}
