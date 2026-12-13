@@ -7,8 +7,12 @@ import { messageOf } from "../../domain/text.ts";
 import { err, ok } from "../../domain/result.ts";
 import type { ZipCodec } from "../../ports/zip.ts";
 
-/** The date every wrapped entry carries, so the same bytes wrap to the same archive. */
-const FIXED = new Date("1980-01-01T00:00:00Z");
+/**
+ * The date every wrapped entry carries, so the same bytes wrap to the same archive. Built from local
+ * calendar fields: a zip header stores a local date and fflate reads it with local getters, so a UTC
+ * instant would fall in 1979 west of UTC, where fflate refuses any year before 1980.
+ */
+const FIXED = new Date(1980, 0, 1, 0, 0, 0);
 
 export const zipCodec: ZipCodec = {
   entries: (bytes) => {
