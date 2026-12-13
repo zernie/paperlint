@@ -164,7 +164,7 @@ test("read: what OSF or the record cannot answer is a failure that says which", 
   );
   expect(byName.ok ? null : byName.error.kind).toBe("unreachable");
   const up = await gone.upload(
-    { target: "abcde", name: "a", bytes: new Uint8Array() },
+    { target: "abcde", name: "a", bytes: new Uint8Array(), replaces: null },
     "t",
   );
   expect(up.ok ? null : up.error.kind).toBe("unreachable");
@@ -180,7 +180,7 @@ test("upload: a new file, then its hashes read back from OSF", async () => {
   };
   const bytes = new TextEncoder().encode("artifact bytes\n");
   const r = await host.upload(
-    { target: "abcde", name: "artifact.zip", bytes },
+    { target: "abcde", name: "artifact.zip", bytes, replaces: null },
     "tok",
   );
   // Guards: look for the name, PUT the bytes as a new file, read the hashes back — each with the token.
@@ -203,6 +203,7 @@ test("upload: a file of the same name gets a new version; a failing step stops i
     target: "abcde",
     name: "artifact.zip",
     bytes: new Uint8Array([1]),
+    replaces: null,
   };
   // Guards: the version goes to the existing file's id.
   expect(await host.upload(u, "tok")).toEqual({ ok: true, value: HOSTED });
@@ -271,4 +272,13 @@ test("targetOf: the project's guid in an osf.io url, else none", () => {
   expect(host.targetOf("https://osf.io/settings/")).toBe(null);
   expect(host.targetOf("https://zenodo.org/records/1")).toBe(null);
   expect(host.targetOf("not a url")).toBe(null);
+});
+
+test("an OSF project id is five lowercase letters or digits", () => {
+  // Guards: the guid after osf.io/ passes as --node; anything else is refused before a request.
+  expect(
+    ["abcde", "x7k2q", "ABCDE", "abcd", "abcdef", "ab-de"].map(
+      osfHost().validTarget,
+    ),
+  ).toEqual([true, true, false, false, false, false]);
 });

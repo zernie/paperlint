@@ -18,7 +18,8 @@ import {
 import { isRecord } from "./domain/record.ts";
 import { err, ok } from "./domain/result.ts";
 import { sha256Hex } from "./domain/sha256.ts";
-import type { ArtifactHost, HostedFile } from "./ports/artifact-host.ts";
+import type { HostedFile } from "./ports/artifact-host.ts";
+import { CAN, fakeHost, type Held } from "../test/artifact-fixtures.ts";
 
 const CWD = "/work/papers/p";
 const ZIP = new TextEncoder().encode("artifact bytes\n");
@@ -40,34 +41,6 @@ const HOSTED: HostedFile = {
   sha256: SHA,
   md5: MD5,
 };
-
-/** A host that holds `held`, recording what it was asked. */
-function fakeHost(
-  held: Result,
-  asked: string[],
-  can: ArtifactHost["can"] = { upload: true, hashes: ["sha256", "md5"] },
-): ArtifactHost {
-  return {
-    can,
-    token: {
-      variable: "H_TOKEN_H",
-      siteLess: "H_TOKEN",
-      help: "h.example/tokens",
-    },
-    targetOf: (url) => (url.startsWith("https://h.example/") ? "proj" : null),
-    read: (where, token) => {
-      asked.push(`read ${where.file} ${String(where.id)} ${String(token)}`);
-      return Promise.resolve(held);
-    },
-    upload: (u, token) => {
-      asked.push(
-        `upload ${u.target} ${u.name} ${String(u.bytes.length)} ${token}`,
-      );
-      return Promise.resolve(held);
-    },
-  };
-}
-type Result = Awaited<ReturnType<ArtifactHost["read"]>>;
 
 const input = (i: Partial<ArtifactInput>): ArtifactInput => ({
   sub: undefined,
@@ -101,7 +74,7 @@ async function run(
   i: Partial<ArtifactInput>,
   tree: Readonly<Record<string, string | Uint8Array>> = PAPER,
   o: {
-    readonly held?: Result;
+    readonly held?: Held;
     readonly env?: Readonly<Record<string, string>>;
     readonly can?: Parameters<typeof fakeHost>[2];
   } = {},
@@ -325,7 +298,7 @@ test("upload: what stops it before the host", async () => {
     true,
     "ERR paperlint artifact: name a host paperlint uploads to: --to h (for any other host, upload it yourself and run `paperlint artifact record <zip> --url <url>`)",
   ]);
-  expect(await code({}, { can: { upload: false, hashes: [] } })).toEqual([
+  expect(await code({}, { can: { ...CAN, upload: false } })).toEqual([
     2,
     0,
     true,
@@ -442,7 +415,7 @@ test("show: a host paperlint cannot check, and what stops it", async () => {
     "paperlint cannot read hashes from other: the record's own are above; compare them on the host's page",
   ]);
   const blind = await run({ sub: "show" }, WITH_RECORD({ host: "h" }), {
-    can: { upload: true, hashes: [] },
+    can: { ...CAN, hashes: [] },
   });
   // Guards: an adapter that reads no hash is the same.
   expect(blind.asked).toEqual([]);
