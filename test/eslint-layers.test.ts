@@ -12,17 +12,35 @@ import { test } from "vitest";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
 import config, { layerBoundaries } from "../eslint.config.mjs";
+import { isRecord } from "../src/domain/record.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURE = join(HERE, "fixtures", "layers");
 
-/** The real configuration, with the block that carries the boundaries plugin re-rooted at `root`. */
+/**
+ * The real configuration, with the block that carries the boundaries plugin re-rooted at `root`, and
+ * the type-aware parser fed `root`'s own tsconfig: the fixture's program, not the whole repository's,
+ * whose size (every dependency's types) is what this test would otherwise time.
+ */
 const configRootedAt = (root: string) =>
-  config.map((block) =>
-    block.plugins && "boundaries" in block.plugins
-      ? layerBoundaries(root)
-      : block,
-  );
+  config.map((block) => {
+    if (block.plugins && "boundaries" in block.plugins)
+      return layerBoundaries(root);
+    const options = block.languageOptions?.parserOptions;
+    return isRecord(options) && "project" in options
+      ? {
+          ...block,
+          languageOptions: {
+            ...block.languageOptions,
+            parserOptions: {
+              ...options,
+              project: "./tsconfig.json",
+              tsconfigRootDir: root,
+            },
+          },
+        }
+      : block;
+  });
 
 /** What a fixture file's first line says it must produce. */
 function expected(file: string): string[] {
@@ -36,9 +54,9 @@ function expected(file: string): string[] {
   return ids === "clean" ? [] : ids.split(/\s+/).sort();
 }
 
-// The configuration is type-aware (strictTypeChecked): ESLint builds the project's TypeScript
-// program before the first file. Measured 2026-09-27: 2.4 s alone, 8.6 s under coverage beside
-// the rest of the suite — past vitest's 5 s default.
+// The configuration is type-aware (strictTypeChecked): ESLint builds a TypeScript program before
+// the first file. With the whole repository's program it reached 31.7 s under coverage on CI
+// (2026-12-13, past the 30 s limit); `configRootedAt` now builds the fixture's alone.
 test(
   "every fixture file produces exactly the rule ids its first line expects",
   { timeout: 30_000 },
