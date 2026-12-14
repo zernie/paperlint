@@ -277,17 +277,13 @@ const makeLink = (c: Ctx, target: string) =>
   ).pipe(
     Effect.flatMap((a) => parsed(parseLink(a, scrubber(c.token)))),
     Effect.map((d) => reviewLinkOf(d.data)),
+    // A timed-out make is never answered by a read: a link found there may be one someone made
+    // without anonymizedAccess, and nothing in the read says which (Codex on paperlint#749).
     Effect.catch((d) =>
       d.timedOut
-        ? readLink(c, target).pipe(
-            Effect.flatMap((l) =>
-              l === null
-                ? Effect.fail(
-                    down(
-                      `making the link timed out, and dataset ${target} has none: run again`,
-                    ),
-                  )
-                : Effect.succeed(l),
+        ? Effect.fail(
+            down(
+              `making the link timed out: whether dataset ${target} now has one is unknown, and a link found there may not be anonymized. Remove any preview link on the dataset's page, then run again`,
             ),
           )
         : Effect.fail(d),
