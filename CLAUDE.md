@@ -1,4 +1,4 @@
-<!-- vigiles:sha256:2735f9a6d60eb5db compiled from CLAUDE.md.spec.ts -->
+<!-- vigiles:sha256:e3517e205d857e45 compiled from CLAUDE.md.spec.ts -->
 
 # CLAUDE.md
 
@@ -105,6 +105,10 @@ Before writing machinery, **run the thing you are about to replace and paste its
 ### The Default Set Is What The Venue Decides
 
 **Guidance only** — paperlint is built for working scientists, so what is on by default must be very reliable. A check ships on by default only when the venue's own text decides it (page limit, template, anonymity, required sections, dates), when a desk reject or a broken build does (an undefined reference, a missing citation, a forbidden font), or when it holds for every paper whatever the venue (a universal fact, not a taste). Everything that flags the writing is opt-in: writing-preference rules (length caps, density, structure, register, style proxies), the skills and the hooks, and anything a careful author could dispute; its docs page says opt-in. A real author who installs paperlint should get no default finding they could reasonably disagree with. A rule moves into the default set only with evidence that a venue requires it, that it causes desk rejects, or that it holds for every paper. The same holds for what `paperlint init` installs: the build, the venue presets and the default-set rules, nothing opinionated. The skills and hooks come as the Claude Code plugin, which init offers only where Claude Code is: a human is asked once, Yes preselected; without a human nothing is turned on and one line names `npx paperlint init --plugin` (decided 2026-11-22, replacing #510). The first named set, `paperlint:writing`, turns the writing rules on in one line (`src/rule-sets.ts`, `docs/optional-rules.md`); more sets, like ESLint's `recommended` and `strict`, are planned (#524). The author decided this on 2026-11-17, after a length cap set to error on a consumer paper forced its abstract into compression, and widened it on 2026-11-19.
+
+### Paperlint Serves Every Field
+
+**Guidance only** — paperlint is for a paper in any field of research, not only computer science. Its field-neutral base (the build, the default-set rules, `paperlint init`) assumes no field, and a default-set rule does not rest its verdict on a source that indexes one field only: `paper/author-list` does today (DBLP covers computer science), a known gap under #726. What fits one field better (a computer-science venue preset, the ACL template preset `paperlint:acl-latex`, the agent-experiment study skills) names its field and applies only when the paper selects it (`extends`, a `rules` entry, an invoked skill); a paper that does not select it gets nothing from it. Any other place where the base quietly assumes computer science is a defect, tracked by an issue under #726. The author decided this on 2026-11-30.
 
 ### An Optional Tool Stays Out Of The Way
 
