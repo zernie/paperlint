@@ -104,11 +104,56 @@ says so and prints the record's own hashes, to compare on the host's page. With 
 set it reads a project that is not public; without, a public one. Exit 2 when there is no record,
 it does not parse, or the host does not answer.
 
+## A host for double-blind review: Dataverse
+
+OSF stopped taking new projects on 2026-11-16 and freezes existing ones on 2027-02-19, so a paper
+under double-blind review needs another home for its artifact. Harvard Dataverse serves one: a draft
+dataset in the `harvard` collection, which a reviewer opens through an anonymized preview link
+without an account. `--to dataverse` makes the draft and uploads into it; the reviewer link command
+and publishing the dataset after acceptance are not part of it yet.
+
+```bash
+npx paperlint artifact upload --to dataverse artifact.zip papers/my-paper --save            # makes the draft, then uploads
+npx paperlint artifact upload --to dataverse artifact.zip --node 1234567 papers/my-paper --save  # a later upload
+```
+
+- **Upload with no `--node` makes the draft.** Its metadata is fixed — title "Reproduction
+  artifact", author and contact `Anonymous`, subject Computer and Information Science — because the
+  dataset page shows the metadata author to anyone with the link (through the page's citation
+  script) even when the link is anonymized. Edit the dataset only through paperlint: an author or
+  contact typed on the web page reaches the reviewers.
+- **The leak guard runs first, before any request.** With `--save` refused when the paper's
+  `paperlint.json` declares no `identity`, when an identity string is in the zip's name, an entry's
+  name, or the text of any entry that reads as text, or when an entry sits in `.git/`, `__MACOSX/` or
+  `.ipynb_checkpoints/`. Binary entries cannot be searched: the dry run and the question before the
+  send list them as not scanned.
+- **`submission/artifact-host.json`** is the host file: the dataset's id and persistent id. A create writes its intent there first; a create that never heard back is not
+  repeated, and the refusal says where to look for the draft (MyData). Once the dataset exists, an
+  upload without `--node` is refused and prints the `--node` to use: the target is always on the
+  command line, never read from a file.
+  Its fields: `version` (`1`), `host`, and, each optional, `intent` (`{ nonce, startedAt }`, an ISO
+  instant in UTC), `datasetId` (digits), `persistentId`, `reviewLink` (`{ link, token }`); any other
+  key is refused. [`artifact/host-file`](rules/artifact/host-file.md) reads it at lint time.
+- **The zip is stored whole.** Dataverse unpacks a plain zip into its entries, so paperlint wraps it
+  in a stored (uncompressed) zip; the host keeps the inner zip and its md5, which must equal the local
+  one or no record is written. A later upload replaces the recorded file while the draft holds it.
+  Zips over 2 GiB are refused (no zip64): upload those by hand and run `record`.
+- **The token** is `DATAVERSE_TOKEN_DATAVERSE_HARVARD_EDU` (Account → API Token on
+  dataverse.harvard.edu); a plain `DATAVERSE_TOKEN` is not read. Only reads are retried, once; a
+  write that times out is followed by a read of what it would have made, never by a second write.
+- Keep the paper's folder private until acceptance: the dataset's link goes into the paper anyway.
+
+In a Claude Code session with paperlint's hooks, an upload runs only after the person's yes to a
+question naming the paper folder, the zip's sha256, the host, the dataset (or, for the create, the
+collection) and the action — `upload-create` or `upload-replace` — and no other action: a yes to
+make the draft does not open an upload into another dataset, nor a write to another host.
+
 ## Hosts
 
-| host  | upload | hashes read back | adapter             |
-| ----- | ------ | ---------------- | ------------------- |
-| `osf` | yes    | sha256, md5      | `src/adapters/osf/` |
+| host        | upload | makes the container | hashes read back | adapter                   |
+| ----------- | ------ | ------------------- | ---------------- | ------------------------- |
+| `osf`       | yes    | no                  | sha256, md5      | `src/adapters/osf/`       |
+| `dataverse` | yes    | yes (a draft)       | md5              | `src/adapters/dataverse/` |
 
 Any other host works with `record` and the rule; only `upload` and `show` need an adapter. A new
 host is one folder in `src/adapters/<host>/` implementing `src/ports/artifact-host.ts`, its recorded

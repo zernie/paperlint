@@ -1,7 +1,8 @@
 /**
- * `effect` stays out of anything that only reads the adapter's facts. A child Node runs with a
- * resolve hook that throws on `effect`: importing the adapter and reading its facts answers; a
- * request through the adapter throws (the control, so a guard that never fires cannot pass for a
+ * `effect` stays out of anything that only reads the adapter's facts, and so out of the hook. A
+ * child Node runs with a resolve hook that throws on `effect`: importing the adapter and reading its
+ * facts answers, and importing the CLI and judging a Dataverse send with `submission-confirm` reaches
+ * its verdict; a request through the adapter throws (the control, so a guard that never fires cannot pass for a
  * clean import). Native import, as the shipped hook runs: vitest here runs without its module runner,
  * so `vi.mock` would not see the import.
  */
@@ -46,6 +47,21 @@ test("🔴 importing the adapter and reading its facts loads no effect", () => {
   `);
   // Guards: the facts answer with effect unloadable; only a request may import it.
   expect(out).toBe("dataset\n");
+});
+
+test("🔴 the CLI and the submission-confirm hook on a dataverse upload load no effect", () => {
+  const out = withoutEffect(`
+    const { runHook } = await import(${at("../../cli.ts")});
+    const out = [];
+    const command = "npx paperlint artifact upload --to dataverse a.zip --node 42 --save";
+    const code = await runHook("submission-confirm", {
+      stdin: () => JSON.stringify({ tool_input: { command }, cwd: "/nowhere" }),
+      out: (t) => out.push(t),
+    });
+    console.log(code, JSON.parse(out.join("")).hookSpecificOutput.permissionDecision);
+  `);
+  // Guards: the hook ran to its verdict (a refusal: no file there) with effect unloadable.
+  expect(out).toBe("0 deny\n");
 });
 
 test("control: a request through the adapter does load effect", () => {

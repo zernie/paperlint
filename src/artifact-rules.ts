@@ -9,6 +9,7 @@
  * missing folder, or a list missing or empty: each rule says so, naming what it could not check.
  */
 import { basename, dirname, resolve } from "node:path";
+import { hostFileRule } from "./artifact-host-rule.ts";
 import { callerPath } from "./caller-path.ts";
 import {
   brokenPromises,
@@ -169,20 +170,27 @@ function rule(
   };
 }
 
-/** The artifact rules, as the rules of the `artifact` plugin. */
-export function artifactRules(
-  deps: ArtifactRuleDeps,
-): Readonly<Record<ArtifactRuleName, ArtifactRuleModule>> {
+/** The artifact rules, as the rules of the `artifact` plugin; `host-file` is `src/artifact-host-rule.ts`. */
+export function artifactRules(deps: ArtifactRuleDeps): Readonly<
+  Record<ArtifactRuleName, ArtifactRuleModule> & {
+    readonly "host-file": ReturnType<typeof hostFileRule>;
+  }
+> {
   return {
     "required-files": rule("required-files", deps),
     promised: rule("promised", deps),
+    "host-file": hostFileRule(deps),
   };
 }
 
-/** The level each artifact rule is on at, for every paper's `PIPELINE-STATUS.md`. Silent for a paper without `artifact`. */
+/**
+ * The level each artifact rule is on at, for every paper's `PIPELINE-STATUS.md`. Silent for a paper
+ * without `artifact`, and `host-file` for one without the host file.
+ */
 export const ARTIFACT_RULE_LEVELS: Readonly<
-  Record<`artifact/${ArtifactRuleName}`, "error">
+  Record<`artifact/${ArtifactRuleName | "host-file"}`, "error">
 > = {
   "artifact/required-files": "error",
   "artifact/promised": "error",
+  "artifact/host-file": "error",
 };

@@ -7,6 +7,7 @@ import { leafCommandsNormalized as shellLeaves } from "vigiles/hook";
 import { memoryFiles } from "./adapters/memory/index.ts";
 import { err } from "./domain/result.ts";
 import { submissionConfirm } from "./submission-confirm-hook.ts";
+import { zipCodec } from "./adapters/zip/index.ts";
 import { submissionSend, uploadSend } from "./cli.ts";
 import { presetsDir } from "./package-dirs.ts";
 import { PDF, facts, withPresets } from "../test/submission-fixtures.ts";
@@ -35,6 +36,7 @@ test("a lint exception is refused with the reason when the paper's lint could no
       shellLeaves,
       readSend: submissionSend,
       readUpload: uploadSend,
+      zip: zipCodec,
       lintPaper: () => err("paperlint lint did not produce a report"),
     },
   );

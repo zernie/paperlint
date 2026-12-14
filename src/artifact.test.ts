@@ -1,120 +1,52 @@
 /**
  * `paperlint artifact record|upload|show` (`src/artifact.ts`) over files in memory and a fake host:
  * what each prints, what lands on disk, what the host is asked. The OSF adapter itself is tested
- * against its cassette (`src/adapters/osf/host.test.ts`).
+ * against its cassette (`src/adapters/osf/host.test.ts`); a host that serves a blind review, in
+ * `artifact-blind.test.ts`.
  */
 import { omit } from "remeda";
 import { expect, test } from "vitest";
-import { latexReader } from "./adapters/latex/index.ts";
-import { callerPath } from "./caller-path.ts";
-import { memoryFiles } from "./adapters/memory/index.ts";
-import { sourcesCodec } from "./adapters/sources-record/index.ts";
-import { neverSiteOnly, runArtifact, type ArtifactInput } from "./artifact.ts";
+import type { ArtifactInput } from "./artifact.ts";
 import {
-  md5Hex,
   uploadRecordText,
   type UploadRecord,
 } from "./domain/artifact-upload.ts";
-import { isRecord } from "./domain/record.ts";
 import { err, ok } from "./domain/result.ts";
-import { sha256Hex } from "./domain/sha256.ts";
-import type { HostedFile } from "./ports/artifact-host.ts";
-import { CAN, fakeHost, type Held } from "../test/artifact-fixtures.ts";
+import {
+  CAN,
+  CWD,
+  fakeHost,
+  HOSTED,
+  MD5,
+  NOW,
+  PAPER,
+  RECORD,
+  RECORD_AT,
+  runOver,
+  SHA,
+  type Held,
+  type Tree,
+} from "../test/artifact-fixtures.ts";
 
-const CWD = "/work/papers/p";
-const ZIP = new TextEncoder().encode("artifact bytes\n");
-const SHA = sha256Hex(ZIP);
-const MD5 = md5Hex(ZIP);
-const NOW = "2026-11-21T10:00:00.000Z";
-const ON = JSON.stringify({
-  rules: { "artifact/upload-current": ["warn", { numbers: "numbersdef.tex" }] },
-});
-const PAPER: Readonly<Record<string, string | Uint8Array>> = {
-  [`${CWD}/artifact.zip`]: ZIP,
-  [`${CWD}/numbersdef.tex`]: "\\newcommand{\\nRepos}{64}\n",
-  [`${CWD}/paperlint.json`]: ON,
-};
-const RECORD_AT = `${CWD}/submission/artifact-upload.json`;
-const HOSTED: HostedFile = {
-  id: "f1",
-  url: "https://h.example/f1",
-  sha256: SHA,
-  md5: MD5,
-};
-
-const input = (i: Partial<ArtifactInput>): ArtifactInput => ({
-  sub: undefined,
-  operands: [],
-  url: null,
-  host: null,
-  to: null,
-  node: null,
-  numbers: null,
-  save: false,
-  ...i,
-});
-
-/** `artifact/upload-current` in a paperlint.json's `rules` object; undefined for anything else. */
-const entryIn = (text: string | Uint8Array | undefined): unknown => {
-  const json = typeof text === "string" ? jsonOrText(text) : undefined;
-  const rules = isRecord(json) ? json["rules"] : undefined;
-  return isRecord(rules) ? rules["artifact/upload-current"] : undefined;
-};
-
-/** The record file as JSON, or its text when it is not JSON (a broken record planted by a test). */
-const jsonOrText = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return text;
-  }
-};
-
-async function run(
+/** `paperlint artifact` against the fake host `h`, holding `held`. */
+const run = async (
   i: Partial<ArtifactInput>,
-  tree: Readonly<Record<string, string | Uint8Array>> = PAPER,
+  tree: Tree = PAPER,
   o: {
     readonly held?: Held;
     readonly env?: Readonly<Record<string, string>>;
-    readonly can?: Parameters<typeof fakeHost>[2];
+    readonly can?: typeof CAN;
   } = {},
-) {
-  const files = memoryFiles(tree);
-  const out: string[] = [];
-  const asked: string[] = [];
-  const code = await runArtifact(input(i), {
-    files,
-    codec: sourcesCodec,
-    latex: latexReader,
-    hosts: { h: fakeHost(o.held ?? ok(HOSTED), asked, o.can) },
-    // The rule's entry as lint's config would give it: here, from the paper's own `rules` object.
-    ruleEntry: (dir) => Promise.resolve(entryIn(tree[`${dir}/paperlint.json`])),
-    env: (n) => o.env?.[n],
-    now: () => NOW,
-    cwd: CWD,
-    log: (l) => out.push(l),
-    err: (l) => out.push(`ERR ${l}`),
-  });
-  const written = files.readBytes(callerPath(RECORD_AT));
-  return {
-    code,
-    out,
-    asked,
-    record:
-      written === null ? null : jsonOrText(new TextDecoder().decode(written)),
-  };
-}
-
-const RECORD: UploadRecord = {
-  version: 1,
-  host: "other",
-  url: "https://example.org/a.zip",
-  file: "artifact.zip",
-  sha256: SHA,
-  md5: MD5,
-  uploadedAt: NOW,
-  numbers: { nRepos: "64" },
-};
+) =>
+  omit(
+    await runOver(
+      i,
+      tree,
+      (asked) => ({ h: fakeHost(o.held ?? ok(HOSTED), asked, o.can) }),
+      o.env,
+    ),
+    ["hostFile"],
+  );
 
 test("record: hashes the zip, snapshots the numbers, writes the record; the rule's options name the file", async () => {
   const r = await run({
@@ -233,7 +165,7 @@ const UPLOAD = {
   node: "proj",
 } as const;
 const PLAN = [
-  `upload artifact.zip (15 bytes, sha256 ${SHA}) to h project proj`,
+  `upload-replace artifact.zip (15 bytes, sha256 ${SHA}) to h project proj`,
   `then write ${RECORD_AT} with the host's hashes and 1 numbers`,
 ];
 
@@ -262,22 +194,47 @@ test("upload --save: uploads, then writes the record with the host's id, url and
     env: { H_TOKEN_H: "secret" },
   });
   // Guards: one upload with the token, the record holding what the host said; the token printed nowhere.
-  expect(r.asked).toEqual(["upload proj artifact.zip 15 secret"]);
+  expect(r.asked).toEqual(["upload proj artifact.zip 15 null secret"]);
   expect(r.record).toEqual({ ...RECORD, host: "h", url: HOSTED.url, id: "f1" });
   expect(r.out.join("\n")).not.toContain("secret");
   const noHash = await run({ ...UPLOAD, save: true }, PAPER, {
     env: { H_TOKEN_H: "t" },
     held: ok({ ...HOSTED, sha256: null, md5: null }),
   });
-  // Guards: a host that gives no hash back leaves them out rather than inventing them.
-  expect(noHash.record).toEqual({
+  // Guards: a host that gives no hash back cannot be checked: no record, exit 1.
+  expect([noHash.code, noHash.record, noHash.out.at(-1)]).toEqual([
+    1,
+    null,
+    "ERR paperlint artifact: h gave back no hash paperlint can compare; no record written",
+  ]);
+  const md5Only = await run({ ...UPLOAD, save: true }, PAPER, {
+    env: { H_TOKEN_H: "t" },
+    held: ok({ ...HOSTED, sha256: null }),
+  });
+  // Guards: an md5-only host is compared on md5, and the record keeps the local sha256.
+  expect(md5Only.record).toEqual({
     ...RECORD,
     host: "h",
     url: HOSTED.url,
     id: "f1",
-    sha256: undefined,
-    md5: undefined,
   });
+  const again = await run(
+    { ...UPLOAD, save: true },
+    {
+      ...PAPER,
+      [RECORD_AT]: uploadRecordText({ ...RECORD, host: "h", id: "f0" }),
+    },
+    { env: { H_TOKEN_H: "t" } },
+  );
+  // Guards: the recorded file id of this host is handed on, for the adapter to replace.
+  expect(again.asked).toEqual(["upload proj artifact.zip 15 f0 t"]);
+  const noId = await run(
+    { ...UPLOAD, save: true },
+    { ...PAPER, [RECORD_AT]: uploadRecordText({ ...RECORD, host: "h" }) },
+    { env: { H_TOKEN_H: "t" } },
+  );
+  // Guards: a record of this host with no file id (written by `record`) names nothing to replace.
+  expect(noId.asked).toEqual(["upload proj artifact.zip 15 null t"]);
 });
 
 /** An upload's exit code, how many requests, whether no record was written, and its last line. */
@@ -309,6 +266,13 @@ test("upload: what stops it before the host", async () => {
     0,
     true,
     "ERR paperlint artifact: which project? pass --node <id> (the project's id in its url)",
+  ]);
+  // Guards: a --node the host would not take as an id is refused before any request.
+  expect(await code({ node: "bad id" })).toEqual([
+    2,
+    0,
+    true,
+    expect.stringContaining("--node bad id"),
   ]);
   expect(await code({ operands: [] })).toEqual([
     2,
@@ -400,10 +364,11 @@ test("show: the record, and match yes or no against the host's hashes", async ()
   const unknown = await run({ sub: "show" }, tree, {
     held: ok({ ...HOSTED, sha256: null, md5: null }),
   });
-  // Guards: nothing to compare is said, not called a match.
-  expect(unknown.out.at(-1)).toBe(
+  // Guards: nothing to compare is said, not called a match, and exits 1.
+  expect([unknown.code, unknown.out.at(-1)]).toEqual([
+    1,
     "match unknown: the record holds no hash the host gives",
-  );
+  ]);
 });
 
 test("show: a host paperlint cannot check, and what stops it", async () => {
@@ -435,19 +400,6 @@ test("show: a host paperlint cannot check, and what stops it", async () => {
     2,
     "ERR paperlint artifact: could not read the file on h (unreachable): ECONNREFUSED",
   ]);
-});
-
-test("no subcommand, or an unknown one, names the three", async () => {
-  // Guards: exit 2 and the list.
-  expect((await run({})).out).toEqual([
-    "ERR paperlint artifact: no subcommand: record | upload | show",
-  ]);
-  expect((await run({ sub: "pack" })).code).toBe(2);
-});
-
-test("a host's token is never one site's only: the shared-variable policy of portal-token.ts does not apply", () => {
-  // Guards: the one answer lookUpToken could ask of it.
-  expect(neverSiteOnly()).toBe(false);
 });
 
 test("the paper's settings: none, or broken — the numbers come from --numbers alone; no --to names the hosts", async () => {

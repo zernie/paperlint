@@ -10,14 +10,16 @@ import { sha256Hex } from "./domain/sha256.ts";
 import { ok } from "./domain/result.ts";
 import { submissionLint } from "./domain/submission-lint.ts";
 import type { Files } from "./ports/files.ts";
-import { leafCommandsNormalized as shellLeaves } from "vigiles/hook";
-import { submissionSend, uploadSend } from "./cli.ts";
-import { presetsDir } from "./package-dirs.ts";
+import type { ConfirmDeps } from "./submission-confirm-hook.ts";
+import { HEX, PDF, facts } from "../test/submission-fixtures.ts";
 import {
-  submissionConfirm as confirmWith,
-  type ConfirmDeps,
-} from "./submission-confirm-hook.ts";
-import { HEX, PDF, facts, withPresets } from "../test/submission-fixtures.ts";
+  bash,
+  HOSTS,
+  payload,
+  question,
+  submissionConfirm,
+  T,
+} from "../test/confirm-fixtures.ts";
 
 /** What the command sends, read through the real shell parser. */
 const kind = (command: string, hosts: () => readonly string[]) => {
@@ -29,36 +31,6 @@ const kind = (command: string, hosts: () => readonly string[]) => {
   if (reason.startsWith(NOT_SENT)) return "paperlint";
   return reason.startsWith("Not run: this command names") ? "direct" : reason;
 };
-
-/** The portal hosts the project declares, in these tests: one venue on its own domain. */
-const HOSTS = ["submit.example-venue.org", "conference.org"];
-
-/** The hook over `fs` (the shipped presets readable beside it), the project declaring `HOSTS`. */
-const submissionConfirm = (
-  stdin: string,
-  fs: Files,
-  more: Partial<ConfirmDeps> = {},
-) =>
-  confirmWith(stdin, {
-    files: withPresets(fs),
-    venuesDir: presetsDir(),
-    portalHosts: () => HOSTS,
-    shellLeaves,
-    readSend: submissionSend,
-    readUpload: uploadSend,
-    lintPaper: () => ok(submissionLint([], null)),
-    ...more,
-  });
-
-/** The session's transcript, in every test that does not give its own. */
-const T = "/t/session.jsonl";
-
-const payload = (
-  command: string,
-  cwd = "/w",
-  more: object = { transcript_path: T, tool_use_id: "now" },
-): string =>
-  JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd, ...more });
 
 test.each([
   "npx paperlint submission update papers/p --save",
@@ -463,63 +435,6 @@ test("a crash while describing the send is refused; a payload that is not JSON i
 
 const SHA = HEX.slice(0, 12);
 
-/** The assistant asks one AskUserQuestion; with an answer, the person's reply follows. */
-const question = (id: string, text: string, answer?: unknown): string[] => {
-  const questions = [
-    {
-      question: text,
-      header: "Send",
-      multiSelect: false,
-      options: [
-        { label: "Yes, send it", description: "Send this PDF." },
-        { label: "No", description: "Do not send." },
-      ],
-    },
-  ];
-  return [
-    JSON.stringify({
-      type: "assistant",
-      message: {
-        role: "assistant",
-        content: [
-          { type: "text", text: "Asking first." },
-          {
-            type: "tool_use",
-            id,
-            name: "AskUserQuestion",
-            input: { questions },
-          },
-        ],
-      },
-    }),
-    ...(answer === undefined
-      ? []
-      : [
-          JSON.stringify({
-            type: "user",
-            message: {
-              role: "user",
-              content: [
-                { type: "tool_result", tool_use_id: id, content: "answered" },
-              ],
-            },
-            toolUseResult: { questions, answers: { [text]: answer } },
-          }),
-        ]),
-  ];
-};
-
-/** The assistant runs a Bash command. */
-const bash = (id: string, command: unknown): string[] => [
-  JSON.stringify({
-    type: "assistant",
-    message: {
-      role: "assistant",
-      content: [{ type: "tool_use", id, name: "Bash", input: { command } }],
-    },
-  }),
-];
-
 /** A question about the send of `sha` from `folder`, as the hook asks the agent to write it. */
 const asksAbout = (folder: string, sha: string) =>
   `Send ${folder}/paper.pdf (paper folder ${folder}, sha256 ${sha}) to the portal? Venue check: venue rules at their default options: no errors`;
@@ -897,115 +812,4 @@ test("the approved command start is compared as written; the host in any case", 
   expect(
     decide(`Run ${command.replace("paper.pdf", "PAPER.PDF")} on hotcrp.com?`),
   ).toBe("deny");
-});
-
-// ── an artifact upload that saves is a send ──────────────────────────────────────────────
-
-const ZIP = new TextEncoder().encode("zip bytes");
-const ZIP_SHA = sha256Hex(ZIP).slice(0, 12);
-const UPLOAD =
-  "npx paperlint artifact upload --to osf a.zip --node abcde papers/p --save";
-const withZip = (lines: readonly string[], command = UPLOAD) =>
-  submissionConfirm(
-    payload(command),
-    memoryFiles({ [T]: `${lines.join("\n")}\n`, "/w/a.zip": ZIP }),
-  )?.hookSpecificOutput.permissionDecisionReason ?? null;
-
-test("🔴 artifact upload --save, no yes: refused, naming the folder and the file's sha256 to ask about", () => {
-  // Guards: the whole refusal an agent reads.
-  expect(withZip([])).toBe(
-    [
-      "Not run: this uploads the paper's artifact to its host, and the person has not said yes to it since the last send.",
-      "paper folder: /w/papers/p",
-      `artifact: a.zip, sha256 ${ZIP_SHA}`,
-      "to: osf project abcde",
-      "Ask the person with AskUserQuestion first, then run this command again. In the question, give the paper folder (the full path), the artifact's file and sha256, and the project, as written above.",
-      'Options: "Yes, upload it" and "No". One yes lets one upload through.',
-    ].join("\n"),
-  );
-});
-
-test("artifact upload --save runs after a yes naming its folder, sha256 and project, once; the dry run is never gated", () => {
-  const yes = question(
-    "q1",
-    `Upload a.zip (paper folder /w/papers/p, sha256 ${ZIP_SHA}) to osf project abcde?`,
-    "Yes, upload it",
-  );
-  // Guards: a yes lets it through.
-  expect(withZip(yes)).toBe(null);
-  // Guards: an earlier upload uses that yes up.
-  expect(withZip([...yes, ...bash("b1", UPLOAD)])).toMatch(
-    /^Not run: this uploads/u,
-  );
-  // Guards: without --save, and record/show, nothing is asked.
-  expect(
-    withZip([], "npx paperlint artifact upload --to osf a.zip papers/p"),
-  ).toBe(null);
-  expect(
-    withZip(
-      [],
-      "npx paperlint artifact record a.zip --url https://x.org --save",
-    ),
-  ).toBe(null);
-});
-
-test("🔴 a yes to one project does not approve an upload to another", () => {
-  const yes = question(
-    "q1",
-    `Upload a.zip (paper folder /w/papers/p, sha256 ${ZIP_SHA}) to osf project abcde?`,
-    "Yes, upload it",
-  );
-  const elsewhere = UPLOAD.replace("abcde", "zzzzz");
-  // Guards: the same folder and file, another --node: the yes does not cover it.
-  expect(withZip(yes, elsewhere)).toMatch(/^Not run: this uploads/u);
-  // Guards: a longer id that starts with the approved one is another project too.
-  expect(withZip(yes, UPLOAD.replace("abcde", "abcdef"))).toMatch(
-    /^Not run: this uploads/u,
-  );
-});
-
-test("artifact upload --save with a flag before the subcommand is a send too: refused without a yes, and it uses a yes up", () => {
-  const before =
-    "npx paperlint artifact --to osf upload a.zip --node abcde papers/p --save";
-  // Guards: the CLI reads the subcommand wherever the flags put it, so the hook must too.
-  expect(withZip([], before)).toMatch(/^Not run: this uploads/u);
-  const yes = question(
-    "q1",
-    `Upload a.zip (paper folder /w/papers/p, sha256 ${ZIP_SHA}) to project abcde?`,
-    "Yes, upload it",
-  );
-  // Guards: it runs on a yes, and an earlier one of its kind used that yes.
-  expect(withZip(yes, before)).toBe(null);
-  expect(withZip([...yes, ...bash("b1", before)])).toMatch(
-    /^Not run: this uploads/u,
-  );
-});
-
-test("artifact upload --save of a file that is not there, or words that do not parse: refused, nothing to ask about", () => {
-  // Guards: a missing file has no sha256 to ask about.
-  expect(
-    withZip(
-      [],
-      "npx paperlint artifact upload --to osf gone.zip --node abcde --save",
-    ),
-  ).toBe(
-    [
-      "Not run: this uploads the paper's artifact to its host, and paperlint cannot find the file it uploads, so there is no sha256 to ask the person about.",
-      "paper folder: /w",
-      "artifact: gone.zip — NOT FOUND",
-      "to: osf project abcde",
-      "Name the paper folder and the file plainly (no cd, no $…), run the dry run, and ask then.",
-    ].join("\n"),
-  );
-  // Guards: an upload naming no file or no project, a stray operand, or an unknown flag is unresolved.
-  [
-    "artifact upload --node abcde --save",
-    "artifact upload --to osf a.zip papers/p --save",
-    "artifact upload a.zip --node abcde p extra --save",
-    "artifact upload a.zip --node abcde --nope --save",
-  ].forEach((c) => {
-    expect(withZip([], `npx paperlint ${c}`)).toMatch(
-      /could not resolve which PDF this send uploads/u,
-    );
-  });
 });

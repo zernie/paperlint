@@ -1,5 +1,6 @@
 {
   "anonymity/identity": "error",
+  "artifact/host-file": "error",
   "artifact/promised": "error",
   "artifact/required-files": "error",
   "bib/reachable-entry": "warn",
