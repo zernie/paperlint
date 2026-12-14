@@ -1,0 +1,12 @@
+{
+  "status": "OK",
+  "data": {
+    "label": "artifact.zip",
+    "dataFile": {
+      "id": 900002,
+      "filename": "artifact.zip",
+      "filesize": 15,
+      "checksum": { "type": "MD5", "value": "3f395fbbb68716f38f5ff7fa9d740e3b" }
+    }
+  }
+}

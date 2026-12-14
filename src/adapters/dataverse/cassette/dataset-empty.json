@@ -1,0 +1,11 @@
+{
+  "status": "OK",
+  "data": {
+    "id": 11223344,
+    "latestVersion": {
+      "datasetPersistentId": "doi:10.7910/DVN/FAKE01",
+      "versionState": "DRAFT",
+      "files": []
+    }
+  }
+}

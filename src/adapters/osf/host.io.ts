@@ -144,7 +144,17 @@ async function upload(u: OsfUrls, up: Upload, token: string): Found {
 
 /** OSF at `u`: the project's files read, and a file put there. */
 export const osfHost = (u: OsfUrls = OSF): ArtifactHost => ({
-  can: { upload: true, hashes: ["sha256", "md5"] },
+  can: {
+    upload: true,
+    create: false,
+    reviewLink: false,
+    unpacks: false,
+    hashes: ["sha256", "md5"],
+  },
+  drafts: null,
+  collection: null,
+  unit: "project",
+  validTarget: (node) => /^[a-z0-9]{5}$/u.test(node),
   token: {
     variable: "OSF_TOKEN_OSF_IO",
     siteLess: "OSF_TOKEN",

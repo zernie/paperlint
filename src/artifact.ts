@@ -261,7 +261,7 @@ async function plan(
 async function send(x: Plan, token: string, d: ArtifactDeps): Promise<number> {
   const { p } = x;
   const up = await x.host.upload(
-    { target: x.target, name: basename(p.zip), bytes: p.bytes },
+    { target: x.target, name: basename(p.zip), bytes: p.bytes, replaces: null },
     token,
   );
   if (!up.ok)

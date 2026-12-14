@@ -1,0 +1,15 @@
+{
+  "status": "OK",
+  "data": {
+    "token": "0a1b2c3d-1111-2222-3333-444455556666",
+    "link": "https://dataverse.harvard.edu/previewurl.xhtml?token=0a1b2c3d-1111-2222-3333-444455556666",
+    "roleAssignment": {
+      "id": 7700001,
+      "assignee": "#11223344",
+      "roleId": 8,
+      "_roleAlias": "member",
+      "privateUrlToken": "0a1b2c3d-1111-2222-3333-444455556666",
+      "definitionPointId": 11223344
+    }
+  }
+}
