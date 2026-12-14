@@ -14,6 +14,7 @@ Four layers, each usable without the ones below it:
 | `artifact/upload-current`            | the rule that compares the record with the paper's numbers now   | no      |
 | `paperlint artifact record`          | writes the record for an upload made any way, to any host        | no      |
 | `paperlint artifact upload` / `show` | an optional wrapper over a host paperlint has an adapter for     | yes     |
+| `paperlint artifact link`            | the one anonymized reviewer link, on a host that serves one      | yes     |
 
 The shape follows `quarto publish`, whose `_publish.yml` records "the service, id, and URL of the
 published content" and is "suitable for checking in to version control" (quarto.org, publishing to
@@ -108,13 +109,14 @@ it does not parse, or the host does not answer.
 
 OSF stopped taking new projects on 2026-11-16 and freezes existing ones on 2027-02-19, so a paper
 under double-blind review needs another home for its artifact. Harvard Dataverse serves one: a draft
-dataset in the `harvard` collection, which a reviewer opens through an anonymized preview link
-without an account. `--to dataverse` makes the draft and uploads into it; the reviewer link command
-and publishing the dataset after acceptance are not part of it yet.
+dataset in the `harvard` collection, and an anonymized preview link a reviewer opens without an
+account. `--to dataverse` does the whole review-time flow; publishing the dataset after acceptance is
+not part of it yet.
 
 ```bash
 npx paperlint artifact upload --to dataverse artifact.zip papers/my-paper --save            # makes the draft, then uploads
 npx paperlint artifact upload --to dataverse artifact.zip --node 1234567 papers/my-paper --save  # a later upload
+npx paperlint artifact link --to dataverse --node 1234567 papers/my-paper --save           # the reviewer link
 ```
 
 - **Upload with no `--node` makes the draft.** Its metadata is fixed — title "Reproduction
@@ -127,7 +129,8 @@ npx paperlint artifact upload --to dataverse artifact.zip --node 1234567 papers/
   name, or the text of any entry that reads as text, or when an entry sits in `.git/`, `__MACOSX/` or
   `.ipynb_checkpoints/`. Binary entries cannot be searched: the dry run and the question before the
   send list them as not scanned.
-- **`submission/artifact-host.json`** is the host file: the dataset's id and persistent id. A create writes its intent there first; a create that never heard back is not
+- **`submission/artifact-host.json`** is the host file: the dataset's id and persistent id, and the
+  link once made. A create writes its intent there first; a create that never heard back is not
   repeated, and the refusal says where to look for the draft (MyData). Once the dataset exists, an
   upload without `--node` is refused and prints the `--node` to use: the target is always on the
   command line, never read from a file.
@@ -138,22 +141,29 @@ npx paperlint artifact upload --to dataverse artifact.zip --node 1234567 papers/
   in a stored (uncompressed) zip; the host keeps the inner zip and its md5, which must equal the local
   one or no record is written. A later upload replaces the recorded file while the draft holds it.
   Zips over 2 GiB are refused (no zip64): upload those by hand and run `record`.
+- **The link is made once and never replaced.** `link --save` reads the dataset's preview link: none
+  → it makes an anonymized one and records it; the recorded one → prints it; any other → refuses (it
+  may not be anonymized; remove it on the dataset's page). Then it reads what a reviewer is served,
+  without the token, and fails if an identity string is in it. Without `--save` it asks the host
+  nothing.
 - **The token** is `DATAVERSE_TOKEN_DATAVERSE_HARVARD_EDU` (Account → API Token on
   dataverse.harvard.edu); a plain `DATAVERSE_TOKEN` is not read. Only reads are retried, once; a
   write that times out is followed by a read of what it would have made, never by a second write.
-- Keep the paper's folder private until acceptance: the dataset's link goes into the paper anyway.
+- Keep the paper's folder private until acceptance: the link is in the paper anyway, and the host
+  file holds it too.
 
-In a Claude Code session with paperlint's hooks, an upload runs only after the person's yes to a
-question naming the paper folder, the zip's sha256, the host, the dataset (or, for the create, the
-collection) and the action — `upload-create` or `upload-replace` — and no other action: a yes to
-make the draft does not open an upload into another dataset, nor a write to another host.
+In a Claude Code session with paperlint's hooks, each of the three runs only after the person's yes
+to a question naming the paper folder, the zip's sha256 (a link has none), the host, the dataset (or,
+for the create, the collection) and the action — `upload-create`, `upload-replace` or `link` — and
+no other action: a yes to make the draft does not open an upload into another dataset, nor a write
+to another host, and a yes for the upload does not open the link.
 
 ## Hosts
 
-| host        | upload | makes the container | hashes read back | adapter                   |
-| ----------- | ------ | ------------------- | ---------------- | ------------------------- |
-| `osf`       | yes    | no                  | sha256, md5      | `src/adapters/osf/`       |
-| `dataverse` | yes    | yes (a draft)       | md5              | `src/adapters/dataverse/` |
+| host        | upload | makes the container | reviewer link | hashes read back | adapter                   |
+| ----------- | ------ | ------------------- | ------------- | ---------------- | ------------------------- |
+| `osf`       | yes    | no                  | no            | sha256, md5      | `src/adapters/osf/`       |
+| `dataverse` | yes    | yes (a draft)       | yes           | md5              | `src/adapters/dataverse/` |
 
 Any other host works with `record` and the rule; only `upload` and `show` need an adapter. A new
 host is one folder in `src/adapters/<host>/` implementing `src/ports/artifact-host.ts`, its recorded
