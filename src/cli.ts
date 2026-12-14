@@ -2339,7 +2339,7 @@ const SIMPLE: Readonly<
         hosts: ARTIFACT_HOSTS,
         env: (name) => process.env[name],
         now: isoNow,
-        nonce: () => crypto.randomUUID(),
+        nonce: crypto.randomUUID.bind(crypto),
         zip: zipCodec,
         cwd,
         log,
