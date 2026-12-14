@@ -10,8 +10,8 @@
  *   link paperlint made, by its token: a link with another token was not made by paperlint.
  * - `guardArtifact` refuses an upload that names the authors, or holds what names them for sure.
  */
-import { z } from "zod";
 import { findLeaks } from "./anonymity.ts";
+import { isRecord } from "./record.ts";
 import { err, ok, type Result } from "./result.ts";
 
 /**
@@ -26,35 +26,107 @@ export interface BlindMeta {
 /** Where the host file is, relative to the paper. */
 export const DEFAULT_HOST_FILE = "submission/artifact-host.json";
 
-const HostFileSchema = z.strictObject({
-  version: z.literal(1),
-  host: z.string().min(1),
+/** What paperlint keeps about the container it made on a host. */
+export interface HostFile {
+  readonly version: 1;
+  readonly host: string;
   /** Written before a create; dropped once the host answered with the container's ids. */
-  intent: z
-    .strictObject({ nonce: z.string().min(1), startedAt: z.iso.datetime() })
-    .optional(),
-  datasetId: z.string().regex(/^\d+$/u).optional(),
-  persistentId: z.string().min(1).optional(),
-  reviewLink: z
-    .strictObject({ link: z.url(), token: z.string().min(1) })
-    .optional(),
-});
-export type HostFile = Readonly<z.infer<typeof HostFileSchema>>;
+  readonly intent?: { readonly nonce: string; readonly startedAt: string };
+  readonly datasetId?: string;
+  readonly persistentId?: string;
+  readonly reviewLink?: { readonly link: string; readonly token: string };
+}
 
-/** The host file in `text`, or why it is not one. */
-export function parseHostFile(text: string): Result<HostFile, string> {
+type Fields = Readonly<Record<string, unknown>>;
+/** One rule over the parsed file: null when it holds, else the refusal, naming the field. */
+type Check = (o: Fields) => string | null;
+
+const nonEmpty = (v: unknown): boolean => typeof v === "string" && v.length > 0;
+
+/** `o` has no key outside `keys`. */
+const onlyKeys =
+  (keys: readonly string[], where: string): Check =>
+  (o) => {
+    const stray = Object.keys(o).find((k) => !keys.includes(k));
+    return stray === undefined ? null : `${where}Unrecognized key: "${stray}"`;
+  };
+
+/** `o[key]`, when present, passes `valid`. */
+const optional =
+  (key: string, valid: (v: unknown) => boolean, expected: string): Check =>
+  (o) =>
+    o[key] === undefined || valid(o[key])
+      ? null
+      : `${key}: expected ${expected}`;
+
+/** The first refusal among `checks`, or null. */
+const firstProblem = (o: Fields, checks: readonly Check[]): string | null =>
+  checks.map((c) => c(o)).find((p) => p !== null) ?? null;
+
+/** An object of exactly `fields`, each a non-empty string passing its own test. */
+const objectOf =
+  (fields: Readonly<Record<string, (v: string) => boolean>>) =>
+  (v: unknown): boolean =>
+    isRecord(v) &&
+    firstProblem(v, [onlyKeys(Object.keys(fields), "")]) === null &&
+    Object.entries(fields).every(
+      ([k, valid]) => nonEmpty(v[k]) && valid(String(v[k])),
+    );
+
+const ISO_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/u;
+const DIGITS = /^\d+$/u;
+const any = (): boolean => true;
+
+const HOST_FILE_CHECKS: readonly Check[] = [
+  onlyKeys(
+    ["version", "host", "intent", "datasetId", "persistentId", "reviewLink"],
+    "the file: ",
+  ),
+  (o) => (o["version"] === 1 ? null : "version: expected 1"),
+  (o) => (nonEmpty(o["host"]) ? null : "host: expected a non-empty string"),
+  optional(
+    "intent",
+    objectOf({ nonce: any, startedAt: (t) => ISO_INSTANT.test(t) }),
+    "{ nonce, startedAt } with startedAt an ISO instant in UTC",
+  ),
+  optional(
+    "datasetId",
+    (v) => typeof v === "string" && DIGITS.test(v),
+    "digits",
+  ),
+  optional("persistentId", nonEmpty, "a non-empty string"),
+  optional(
+    "reviewLink",
+    objectOf({ link: (t) => URL.canParse(t), token: any }),
+    "{ link, token } with link a URL",
+  ),
+];
+
+/** Why `v` is not a host file, or null when it is one. */
+const hostFileProblem = (v: unknown): string | null =>
+  isRecord(v)
+    ? firstProblem(v, HOST_FILE_CHECKS)
+    : "the file: expected an object";
+
+const isHostFile = (v: unknown): v is HostFile => hostFileProblem(v) === null;
+
+/** `source` as JSON, or the refusal. */
+function jsonOf(source: string): Result<unknown, string> {
   try {
-    const r = HostFileSchema.safeParse(JSON.parse(text));
-    return r.success
-      ? ok(r.data)
-      : err(
-          r.error.issues
-            .map((i) => `${i.path.join(".") || "the file"}: ${i.message}`)
-            .join("; "),
-        );
+    return ok(JSON.parse(source));
   } catch {
     return err("it is not JSON");
   }
+}
+
+/** The host file in `source`, or why it is not one. */
+export function parseHostFile(source: string): Result<HostFile, string> {
+  const json = jsonOf(source);
+  if (!json.ok) return json;
+  // Not a host file: `hostFileProblem` names the first refusal.
+  return isHostFile(json.value)
+    ? ok(json.value)
+    : err(String(hostFileProblem(json.value)));
 }
 
 /** The host file as its file holds it: two-space JSON, a final newline. */

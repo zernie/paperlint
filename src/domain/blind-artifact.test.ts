@@ -23,6 +23,45 @@ test("the host file: its text reads back; a stray key, a non-numeric id or no JS
   expect(parseHostFile("{")).toEqual({ ok: false, error: "it is not JSON" });
 });
 
+test("the host file: every field is checked, and the refusal names the field it is about", () => {
+  const full = {
+    version: 1,
+    host: "dataverse",
+    intent: { nonce: "n1", startedAt: "2026-12-14T07:00:00.000Z" },
+    datasetId: "42",
+    persistentId: "doi:10.1/X",
+    reviewLink: { link: "https://example.org/r?token=t", token: "t" },
+  } as const;
+  // Guards: a file holding every optional field reads back whole.
+  expect(parseHostFile(hostFileText(full))).toEqual({ ok: true, value: full });
+  const refused: readonly (readonly [string, unknown])[] = [
+    ["the file", []],
+    ["version", { ...full, version: 2 }],
+    ["host", { ...full, host: "" }],
+    ["intent", { ...full, intent: { nonce: "n1", startedAt: "yesterday" } }],
+    [
+      "intent",
+      {
+        ...full,
+        intent: { nonce: "n1", startedAt: "2026-12-14T07:00:00Z", by: "x" },
+      },
+    ],
+    ["intent", { ...full, intent: "n1" }],
+    ["datasetId", { ...full, datasetId: 42 }],
+    ["persistentId", { ...full, persistentId: "" }],
+    ["reviewLink", { ...full, reviewLink: { link: "not a url", token: "t" } }],
+    [
+      "reviewLink",
+      { ...full, reviewLink: { link: "https://example.org/r", token: "" } },
+    ],
+  ];
+  for (const [field, value] of refused) {
+    const r = parseHostFile(JSON.stringify(value));
+    // Guards: each broken field is refused, and the refusal starts with that field's name.
+    expect(r.ok ? "accepted" : r.error.split(":")[0]).toBe(field);
+  }
+});
+
 test("the guard is silent on a clean artifact and lists what it could not read", () => {
   const v = guardArtifact({
     identity: ["Ada Example"],
