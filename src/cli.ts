@@ -375,10 +375,10 @@ const USAGE = `paperlint — machine-checkable gates for a paper kept in git
                                       write the upload record (submission/artifact-upload.json): the
                                       zip's sha256 and md5, and the numbers the paper prints now. Any
                                       host, no network; artifact/upload-current reads it
-  npx paperlint artifact upload --to osf|dataverse <zip> [--node <id>] [paper] [--save]
+  npx paperlint artifact upload|link --to osf|dataverse [<zip>] [--node <id>] [paper] [--save]
                                       upload the zip and write the same record with the host's own
-                                      hashes (dataverse, no --node: an anonymous draft first). A DRY
-                                      RUN unless --save
+                                      hashes (dataverse, no --node: an anonymous draft first), or make
+                                      the one anonymized reviewer link (dataverse). DRY RUN unless --save
   npx paperlint artifact show [paper] the record, and match yes/no against the hashes the host holds
                                       now, where its adapter reads them (osf, dataverse)
   npx paperlint versions [show|lock|migrate|approve|diff] [paper]

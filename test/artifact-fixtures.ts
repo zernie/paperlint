@@ -1,7 +1,7 @@
 /**
  * What the `paperlint artifact` tests share: a made-up paper over in-memory files, a recording fake
- * host (`fakeHost`, like OSF) and one like Dataverse (`blindHost`: it makes datasets and unpacks
- * zips), and the command run with its output, the requests and the files it wrote captured.
+ * host (`fakeHost`, like OSF) and one like Dataverse (`blindHost`: it makes datasets and links and
+ * unpacks zips), and the command run with its output, the requests and the files it wrote captured.
  */
 import { zipSync } from "fflate";
 import { latexReader } from "../src/adapters/latex/index.ts";
@@ -13,9 +13,13 @@ import { runArtifact } from "../src/artifact-command.ts";
 import { callerPath } from "../src/caller-path.ts";
 import { md5Hex, type UploadRecord } from "../src/domain/artifact-upload.ts";
 import { isRecord } from "../src/domain/record.ts";
-import { ok } from "../src/domain/result.ts";
+import { err, ok } from "../src/domain/result.ts";
 import { sha256Hex } from "../src/domain/sha256.ts";
-import type { ArtifactHost, HostedFile } from "../src/ports/artifact-host.ts";
+import type {
+  ArtifactHost,
+  HostedFile,
+  ReviewLink,
+} from "../src/ports/artifact-host.ts";
 
 export const CWD = "/work/papers/p";
 export const ZIP = new TextEncoder().encode("artifact bytes\n");
@@ -175,14 +179,52 @@ export const BLIND_PAPER: Tree = {
     },
   }),
 };
+export const LINK: ReviewLink = {
+  link: "https://dv.example/previewurl.xhtml?token=L1",
+  token: "L1",
+};
+
 /** What the blind fake host answers; each defaults to a success. */
 export interface Blind {
   readonly created?: Awaited<ReturnType<NonNullable<ArtifactHost["create"]>>>;
+  /** The link the dataset holds now; none by default. */
+  readonly current?: ReviewLink | null;
+  /** What a reviewer with the link is served; no identity string by default. */
+  readonly view?: string;
+  /** The one link call that fails (the host refuses it); none by default. */
+  readonly linkFails?: "read" | "make" | "view";
   /** The md5 the host gives back for the upload; the inner zip's by default. */
   readonly md5?: string;
 }
 
-/** A host like Dataverse: makes datasets, unpacks zips; every call recorded. */
+/** The link port of the blind fake host, every call recorded. */
+const linkPort = (
+  b: Blind,
+  asked: string[],
+): NonNullable<ArtifactHost["link"]> => {
+  const answer = <T>(call: NonNullable<Blind["linkFails"]>, value: T) =>
+    Promise.resolve(
+      b.linkFails === call
+        ? err({ kind: "refused" as const, detail: `${call} refused` })
+        : ok(value),
+    );
+  return {
+    read: (t) => {
+      asked.push(`link.read ${t}`);
+      return answer("read", b.current ?? null);
+    },
+    make: (t) => {
+      asked.push(`link.make ${t}`);
+      return answer("make", LINK);
+    },
+    view: (lt) => {
+      asked.push(`link.view ${lt}`);
+      return answer("view", b.view ?? '{"authors":"Anonymous"}');
+    },
+  };
+};
+
+/** A host like Dataverse: makes datasets and links, unpacks zips; every call recorded. */
 export function blindHost(b: Blind, asked: string[]): ArtifactHost {
   const can = {
     ...CAN,
@@ -217,6 +259,7 @@ export function blindHost(b: Blind, asked: string[]): ArtifactHost {
       asked.push(`create ${m.title} | ${m.description} ${token}`);
       return Promise.resolve(b.created ?? created);
     },
+    link: linkPort(b, asked),
   };
 }
 

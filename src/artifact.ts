@@ -8,6 +8,7 @@
  *            `--save`; with it, upload, read the host's hashes back, write the same record. With no
  *            `--node`, a host that makes containers makes one first (`artifact-blind.ts`, which also
  *            holds the leak guard every upload to a host serving a blind review passes)
+ *   link     one anonymized reviewer link (`artifact-link.ts`)
  *   show     the record, and — where the host's adapter reads hashes — `match yes|no` against it
  *
  * The numbers file is `--numbers`, else the `numbers` option of `artifact/upload-current` in the

@@ -273,7 +273,7 @@ test("link: none (404) is null; make asks for an anonymized one; the reviewer's 
   expect(seen.at(-1)?.key).toBe(null);
 });
 
-test("link: an existing one is read back; a make that times out is answered by a read, never a second POST", async () => {
+test("link: an existing one is read back; a make that times out fails, never adopting a link it cannot vouch for", async () => {
   const [P, POST] = [
     "/api/datasets/11223344/previewUrl",
     "POST /api/datasets/11223344/previewUrl?anonymizedAccess=true",
@@ -282,16 +282,15 @@ test("link: an existing one is read back; a make that times out is answered by a
   routes = { [`GET ${P}`]: [ok("preview-200.json")], [POST]: [slow] };
   const io = dataverseIo(e);
   const there = await io.link.read("11223344", TOKEN);
+  expect(there.ok && there.value !== null).toBe(true);
   const made = await io.link.make("11223344", TOKEN);
-  // Guards: the link the host holds, as the timed-out make's answer; one POST in all.
-  expect(made).toEqual(there);
-  expect(seen.filter((s) => s.request.startsWith("POST")).length).toBe(1);
-  routes = { [`GET ${P}`]: [ok("preview-404.json", 404)], [POST]: [slow] };
-  const none = await io.link.make("11223344", TOKEN);
-  // Guards: no link after the timeout: a failure that says to run again.
-  expect(none.ok ? "" : none.error.detail).toBe(
-    "making the link timed out, and dataset 11223344 has none: run again",
+  // Guards: a link the dataset holds after a timed-out make may be someone else's, not anonymized: refused.
+  expect(made.ok ? "" : made.error.detail).toBe(
+    "making the link timed out: whether dataset 11223344 now has one is unknown, and a link found there may not be anonymized. Remove any preview link on the dataset's page, then run again",
   );
+  // Guards: one POST in all, and no read after it.
+  expect(seen.filter((s) => s.request.startsWith("POST")).length).toBe(1);
+  expect(seen.at(-1)?.request).toBe(POST);
   routes = { [POST]: [ok("error-401.json", 403)] };
   const refused = await io.link.make("11223344", TOKEN);
   // Guards: a refused make is reported as it is, with no read after it.
