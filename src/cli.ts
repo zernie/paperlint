@@ -215,8 +215,10 @@ import { CYCLE_RULE_LEVELS, cycleRules } from "./cycle-rules.ts";
 import { EDITION_RULE_LEVELS, editionRules } from "./edition-rule.ts";
 import { ARTIFACT_RULE_LEVELS, artifactRules } from "./artifact-rules.ts";
 import { artifactUploadRules } from "./artifact-upload-rule.ts";
-import { runArtifact } from "./artifact.ts";
+import { runArtifact } from "./artifact-command.ts";
 import { osfHost } from "./adapters/osf/index.ts";
+import { dataverseHost } from "./adapters/dataverse/index.ts";
+import { zipCodec } from "./adapters/zip/index.ts";
 import type { ArtifactHost } from "./ports/artifact-host.ts";
 import { changesRules } from "./changes-rule.ts";
 import { latexDiff, withTexBin } from "./adapters/latexdiff/index.ts";
@@ -290,8 +292,8 @@ import {
   submissionConfirm,
   UNREADABLE_INPUT,
   type Send,
-  type Upload,
 } from "./submission-confirm-hook.ts";
+import { artifactSendOf, type Upload } from "./submission-confirm-artifact.ts";
 import { leafCommandsNormalized } from "vigiles/hook";
 import {
   REPRO_LAYOUT_RULE_LEVELS,
@@ -373,11 +375,12 @@ const USAGE = `paperlint — machine-checkable gates for a paper kept in git
                                       write the upload record (submission/artifact-upload.json): the
                                       zip's sha256 and md5, and the numbers the paper prints now. Any
                                       host, no network; artifact/upload-current reads it
-  npx paperlint artifact upload --to osf <zip> [--node <id>] [paper] [--save]
+  npx paperlint artifact upload --to osf|dataverse <zip> [--node <id>] [paper] [--save]
                                       upload the zip and write the same record with the host's own
-                                      hashes. A DRY RUN unless --save. Token: OSF_TOKEN_OSF_IO
+                                      hashes (dataverse, no --node: an anonymous draft first). A DRY
+                                      RUN unless --save
   npx paperlint artifact show [paper] the record, and match yes/no against the hashes the host holds
-                                      now, where its adapter reads them (osf)
+                                      now, where its adapter reads them (osf, dataverse)
   npx paperlint versions [show|lock|migrate|approve|diff] [paper]
                                       the paper's frozen versions, one folder per attempt:
                                       versions/<cycle>/<stage>.{pdf,tex}. show (the default): each
@@ -1562,6 +1565,7 @@ const IN_PROCESS_HOOKS: Readonly<
           shellLeaves: leafCommandsNormalized,
           readSend: submissionSend,
           readUpload: uploadSend,
+          zip: zipCodec,
           lintPaper: lintSubmissionPaper,
         });
       } catch {
@@ -1629,21 +1633,15 @@ const lintSubmissionPaper = submissionLinter(
 );
 
 /**
- * The words after `artifact`, read by this CLI's own parser, for an upload: the file it uploads, the
- * paper (null for the current folder), and the host and project it goes to — or null when they would
- * not run cleanly. `--save` uploads only to a project named on the command line (`artifact.ts`).
+ * The words after `artifact`, read by this CLI's own parser, for a send: an upload (the file, the
+ * paper, the host, and the container: `--node`, or — on a host that makes one — its collection) or
+ * a link (no file) — or null when they would not run cleanly. `--save` writes only to a container
+ * named on the command line, or makes one (`artifact.ts`); the host's facts are static, no request.
  */
 export function uploadSend(words: readonly string[]): Upload | null {
   const a = parseArgs(["artifact", ...words]);
-  const [sub, file, paper, ...rest] = a.paths;
-  const clean =
-    a.missingValue === undefined &&
-    a.unknownFlag === undefined &&
-    sub === "upload" &&
-    rest.length === 0;
-  return clean && file !== undefined && a.to !== null && a.node !== null
-    ? { paper: paper ?? null, artifact: file, host: a.to, project: a.node }
-    : null;
+  const clean = a.missingValue === undefined && a.unknownFlag === undefined;
+  return artifactSendOf({ ...a, clean }, ARTIFACT_HOSTS);
 }
 
 /**
@@ -2341,6 +2339,8 @@ const SIMPLE: Readonly<
         hosts: ARTIFACT_HOSTS,
         env: (name) => process.env[name],
         now: isoNow,
+        nonce: () => crypto.randomUUID(),
+        zip: zipCodec,
         cwd,
         log,
         err,
@@ -2406,6 +2406,7 @@ async function uploadRuleEntry(dir: string): Promise<unknown> {
 /** Every artifact host paperlint has an adapter for: a new host is its folder and one line here. */
 const ARTIFACT_HOSTS: Readonly<Record<string, ArtifactHost>> = {
   osf: osfHost(),
+  dataverse: dataverseHost(),
 };
 
 /** The adapter of each portal kind — one per kind, chosen here at the root. */

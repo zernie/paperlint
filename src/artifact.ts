@@ -4,8 +4,10 @@
  * `artifact/upload-current` reads the record whoever wrote it.
  *
  *   record   any host, no network: hash the zip, snapshot the paper's numbers, write the record
- *   upload   the optional wrapper over a host's adapter (`--to osf`): a DRY RUN unless `--save`;
- *            with it, upload, read the host's hashes back, write the same record
+ *   upload   the optional wrapper over a host's adapter (`--to osf|dataverse`): a DRY RUN unless
+ *            `--save`; with it, upload, read the host's hashes back, write the same record. With no
+ *            `--node`, a host that makes containers makes one first (`artifact-blind.ts`, which also
+ *            holds the leak guard every upload to a host serving a blind review passes)
  *   show     the record, and — where the host's adapter reads hashes — `match yes|no` against it
  *
  * The numbers file is `--numbers`, else the `numbers` option of `artifact/upload-current` in the
@@ -16,9 +18,11 @@
  * (`src/domain/portal-token.ts`); the site-less one is refused by name.
  */
 import { basename, resolve } from "node:path";
-import { omit } from "remeda";
+import { blindChecks, createContainer } from "./artifact-blind.ts";
+import { tokenFor } from "./artifact-token.ts";
 import { callerPath } from "./caller-path.ts";
 import {
+  hashMismatches,
   md5Hex,
   parseUploadRecord,
   recordOf,
@@ -26,10 +30,10 @@ import {
   uploadRecordText,
   type UploadRecord,
 } from "./domain/artifact-upload.ts";
-import { lookUpToken } from "./domain/portal-token.ts";
 import { err, ok, type Result } from "./domain/result.ts";
 import { sha256Hex } from "./domain/sha256.ts";
 import type { ArtifactHost, HostedFile } from "./ports/artifact-host.ts";
+import type { ZipCodec } from "./ports/zip.ts";
 import {
   printedNumbers,
   uploadOptions,
@@ -54,6 +58,9 @@ export interface ArtifactDeps extends UploadRuleDeps {
   readonly hosts: Readonly<Record<string, ArtifactHost>>;
   readonly env: (name: string) => string | undefined;
   readonly now: () => string;
+  /** A fresh random string: the intent a create writes first. */
+  readonly nonce: () => string;
+  readonly zip: ZipCodec;
   readonly cwd: string;
   readonly log: (line: string) => void;
   readonly err: (line: string) => void;
@@ -125,8 +132,14 @@ async function prepare(
   return ok({ zip, bytes, paperDir, recordPath, numbers: numbers.value });
 }
 
+/** A record paperlint writes: it always holds both hashes of the bytes it read here. */
+type LocalRecord = UploadRecord & {
+  readonly sha256: string;
+  readonly md5: string;
+};
+
 /** Write the record, or say why it is not one (a bad `--url`), and what was written. */
-function write(r: UploadRecord, p: Prepared, d: ArtifactDeps): number {
+function write(r: LocalRecord, p: Prepared, d: ArtifactDeps): number {
   const valid = recordOf(r);
   if (!valid.ok) {
     d.err(`paperlint artifact: not written — ${valid.error}`);
@@ -138,7 +151,7 @@ function write(r: UploadRecord, p: Prepared, d: ArtifactDeps): number {
   );
   d.log(`wrote ${p.recordPath}`);
   d.log(`  ${r.host} ${r.url}`);
-  d.log(`  ${r.file} sha256 ${r.sha256 ?? "—"} md5 ${r.md5 ?? "—"}`);
+  d.log(`  ${r.file} sha256 ${r.sha256} md5 ${r.md5}`);
   d.log(
     `  ${String(Object.keys(r.numbers).length)} numbers from the numbers file, as they are now`,
   );
@@ -151,7 +164,7 @@ const recordFor = (
   host: string,
   url: string,
   d: ArtifactDeps,
-): UploadRecord => ({
+): LocalRecord => ({
   version: RECORD_VERSION,
   host,
   url,
@@ -179,37 +192,10 @@ async function record(i: ArtifactInput, d: ArtifactDeps): Promise<number> {
 }
 
 /** Say why, and the exit code of a command that could not start. */
-const fail = (why: string, d: ArtifactDeps): number => {
+export const fail = (why: string, d: ArtifactDeps): number => {
   d.err(`paperlint artifact: ${why}`);
   return 2;
 };
-
-/** A host's token works wherever the host does: it has no sites to tell apart. */
-export const neverSiteOnly = (): boolean => false;
-
-/** The token for `host`, read through `env`; the lines that say how to set it when it is not. */
-function tokenFor(
-  host: ArtifactHost,
-  d: ArtifactDeps,
-): Result<string, readonly string[]> {
-  const t = lookUpToken(
-    {
-      variable: host.token.variable,
-      shared: null,
-      siteOnly: neverSiteOnly,
-      siteLess: host.token.siteLess,
-    },
-    d.env,
-  );
-  if (t.ok) return ok(t.value.token);
-  return err([
-    t.error.kind === "site-less"
-      ? `${host.token.siteLess} is set but not read: set ${host.token.variable} instead`
-      : `no token: ${host.token.variable} is not set`,
-    `  1. make one: ${host.token.help}`,
-    `  2. set it in your environment — never paste it into a chat: export ${host.token.variable}=<the token>`,
-  ]);
-}
 
 /** The host `--to` names, if paperlint has an adapter for it that uploads. */
 function uploader(
@@ -224,13 +210,50 @@ function uploader(
       );
 }
 
-/** An upload ready to go: the host, the zip and numbers, the project, the zip's sha256. */
+/** An upload ready to go: the host, the zip and numbers, the project (null: made first), the zip's sha256. */
 interface Plan {
   readonly name: string;
   readonly host: ArtifactHost;
   readonly p: Prepared;
-  readonly target: string;
+  readonly target: string | null;
   readonly sha: string;
+  /** The file id the record holds on this host: the adapter replaces it where the project still holds it. */
+  readonly replaces: string | null;
+}
+
+/** The container an upload goes to: `--node`, else (on a host that makes none) the record's; null: made first. */
+function targetOf(
+  i: ArtifactInput,
+  h: ArtifactHost,
+  old: Result<UploadRecord, string>,
+): Result<string | null, string> {
+  if (i.node !== null)
+    return h.validTarget(i.node)
+      ? ok(i.node)
+      : err(`--node ${i.node} is not a ${h.unit} id on ${String(i.to)}`);
+  if (h.can.create) return ok(null);
+  const fromRecord = old.ok ? h.targetOf(old.value.url) : null;
+  return fromRecord === null
+    ? err("which project? pass --node <id> (the project's id in its url)")
+    : ok(fromRecord);
+}
+
+/** What the plan prints before anything is sent, or why it stops there (the blind checks). */
+function planLines(
+  x: Plan,
+  d: ArtifactDeps,
+): Result<readonly string[], string> {
+  const creates = x.target === null;
+  const to = creates
+    ? `collection ${String(x.host.collection)}`
+    : `${x.host.unit} ${x.target}`;
+  const blind = blindChecks({ ...x.p, host: x.host, creates }, d);
+  if (!blind.ok) return blind;
+  return ok([
+    `upload-${creates ? "create" : "replace"} ${basename(x.p.zip)} (${String(x.p.bytes.length)} bytes, sha256 ${x.sha}) to ${x.name} ${to}`,
+    ...blind.value,
+    `then write ${x.p.recordPath} with the host's hashes and ${String(Object.keys(x.p.numbers).length)} numbers`,
+  ]);
 }
 
 /** The upload `i` asks for, printed, or why it cannot be made. */
@@ -243,35 +266,52 @@ async function plan(
   const p = await prepare(i, d);
   if (!p.ok) return p;
   const old = readRecord(p.value.recordPath, d);
-  const target = i.node ?? (old.ok ? h.value.targetOf(old.value.url) : null);
-  if (target === null)
-    return err("which project? pass --node <id> (the project's id in its url)");
-  const sha = sha256Hex(p.value.bytes);
+  const target = targetOf(i, h.value, old);
+  if (!target.ok) return target;
   const name = String(i.to);
-  d.log(
-    `upload ${basename(p.value.zip)} (${String(p.value.bytes.length)} bytes, sha256 ${sha}) to ${name} project ${target}`,
-  );
-  d.log(
-    `then write ${p.value.recordPath} with the host's hashes and ${String(Object.keys(p.value.numbers).length)} numbers`,
-  );
-  return ok({ name, host: h.value, p: p.value, target, sha });
+  const x: Plan = {
+    name,
+    host: h.value,
+    p: p.value,
+    target: target.value,
+    sha: sha256Hex(p.value.bytes),
+    replaces: old.ok && old.value.host === name ? (old.value.id ?? null) : null,
+  };
+  const lines = planLines(x, d);
+  if (!lines.ok) return lines;
+  lines.value.forEach((l) => {
+    d.log(l);
+  });
+  return ok(x);
 }
 
-/** Upload with `token`, check what the host holds, and write the record. */
+/** Upload with `token` (to a project made first when none is named), check what the host holds, write the record. */
 async function send(x: Plan, token: string, d: ArtifactDeps): Promise<number> {
   const { p } = x;
+  const made =
+    x.target === null
+      ? await createContainer({ ...x, paperDir: p.paperDir }, token, d)
+      : ok(x.target);
+  if (!made.ok) return fail(made.error, d);
+  const name = basename(p.zip);
+  const bytes = x.host.can.unpacks ? d.zip.wrap(name, p.bytes) : p.bytes;
   const up = await x.host.upload(
-    { target: x.target, name: basename(p.zip), bytes: p.bytes, replaces: null },
+    { target: made.value, name, bytes, replaces: x.replaces },
     token,
   );
   if (!up.ok)
     return fail(`upload failed (${up.error.kind}): ${up.error.detail}`, d);
-  if (up.value.sha256 !== null && up.value.sha256 !== x.sha) {
-    d.err(
-      `paperlint artifact: ${x.name} holds sha256 ${up.value.sha256}, not the ${x.sha} sent; no record written`,
-    );
-    return 1;
-  }
+  const local = { sha256: x.sha, md5: md5Hex(p.bytes) };
+  const wrong = hashMismatches(local, up.value);
+  const lines = (wrong ?? [null]).map((k) =>
+    k === null
+      ? `${x.name} gave back no hash paperlint can compare`
+      : `${x.name} holds ${k} ${String(up.value[k])}, not the ${local[k]} sent`,
+  );
+  lines.forEach((l) => {
+    d.err(`paperlint artifact: ${l}; no record written`);
+  });
+  if (lines.length > 0) return 1;
   const r = recordFor(p, x.name, up.value.url, d);
   return write(hostedRecord(r, up.value), p, d);
 }
@@ -282,7 +322,7 @@ async function upload(i: ArtifactInput, d: ArtifactDeps): Promise<number> {
   const token = tokenFor(x.value.host, d);
   // The person's yes names the project (`submission-confirm`), so `--save` takes it from the command
   // line only, never from the record: the project the yes was given for is the one uploaded to.
-  if (i.save && i.node === null)
+  if (i.save && i.node === null && x.value.target !== null)
     return fail(
       `--save uploads only to a project named with --node: run again with --save --node ${x.value.target}`,
       d,
@@ -296,25 +336,21 @@ async function upload(i: ArtifactInput, d: ArtifactDeps): Promise<number> {
       ? `token: ${x.value.host.token.variable} is set`
       : token.error.join("\n"),
   );
+  const node = x.value.target === null ? "" : ` --node ${x.value.target}`;
   d.log(
-    `DRY RUN: nothing uploaded, nothing written. Run again with --save --node ${x.value.target} to upload.`,
+    `DRY RUN: nothing uploaded, nothing written. Run again with --save${node} to upload.`,
   );
   return 0;
 }
 
-/** The record with the host's own id and hashes, as it read them back. */
-const hostedRecord = (r: UploadRecord, f: HostedFile): UploadRecord => {
-  const rest = omit(r, ["sha256", "md5"]);
-  return {
-    ...rest,
-    id: f.id,
-    ...(f.sha256 === null ? {} : { sha256: f.sha256 }),
-    ...(f.md5 === null ? {} : { md5: f.md5 }),
-  };
-};
+/** The record with the host's own id; its hashes equal the local ones (checked), which stand for any it lacks. */
+const hostedRecord = (r: LocalRecord, f: HostedFile): LocalRecord => ({
+  ...r,
+  id: f.id,
+});
 
 /** The record at `path`, or why there is none to read. */
-function readRecord(
+export function readRecord(
   path: string,
   d: ArtifactDeps,
 ): Result<UploadRecord, string> {
@@ -327,76 +363,4 @@ function readRecord(
   return r.ok ? r : err(`the upload record ${path} cannot be read: ${r.error}`);
 }
 
-/** Each hash the record and the host both give, and whether they agree. */
-const compared = (r: UploadRecord, f: HostedFile, h: ArtifactHost) =>
-  h.can.hashes.flatMap((k) => {
-    const mine = r[k];
-    const theirs = f[k];
-    return mine === undefined || theirs === null
-      ? []
-      : [{ k, theirs, same: mine === theirs }];
-  });
-
-/** The host's hashes of the recorded file, against the record's: `match yes|no`; the exit code. */
-async function check(
-  rec: UploadRecord,
-  h: ArtifactHost,
-  d: ArtifactDeps,
-): Promise<number> {
-  const token = tokenFor(h, d);
-  const f = await h.read(
-    { url: rec.url, file: rec.file, id: rec.id ?? null },
-    token.ok ? token.value : null,
-  );
-  if (!f.ok)
-    return fail(
-      `could not read the file on ${rec.host} (${f.error.kind}): ${f.error.detail}`,
-      d,
-    );
-  const c = compared(rec, f.value, h);
-  c.forEach((x) => {
-    d.log(`  host:   ${x.k} ${x.theirs}`);
-  });
-  if (c.length === 0) {
-    d.log("match unknown: the record holds no hash the host gives");
-    return 0;
-  }
-  const yes = c.every((x) => x.same);
-  d.log(`match ${yes ? "yes" : "no"}`);
-  return yes ? 0 : 1;
-}
-
-async function show(i: ArtifactInput, d: ArtifactDeps): Promise<number> {
-  const dir = resolve(d.cwd, i.operands[0] ?? ".");
-  const r = readRecord(
-    resolve(dir, (await paperUploadOptions(dir, d)).record),
-    d,
-  );
-  if (!r.ok) return fail(r.error, d);
-  const rec = r.value;
-  d.log(`${rec.host} ${rec.url}`);
-  d.log(
-    `  ${rec.file}, uploaded ${rec.uploadedAt}, ${String(Object.keys(rec.numbers).length)} numbers`,
-  );
-  d.log(`  record: sha256 ${rec.sha256 ?? "—"} md5 ${rec.md5 ?? "—"}`);
-  const h = d.hosts[rec.host];
-  if (h !== undefined && h.can.hashes.length > 0) return check(rec, h, d);
-  d.log(
-    `paperlint cannot read hashes from ${rec.host}: the record's own are above; compare them on the host's page`,
-  );
-  return 0;
-}
-
-/** `paperlint artifact <sub> …`; the exit code. */
-export async function runArtifact(
-  i: ArtifactInput,
-  d: ArtifactDeps,
-): Promise<number> {
-  if (i.sub === "record") return record(i, d);
-  if (i.sub === "upload") return upload(i, d);
-  if (i.sub === "show") return show(i, d);
-  return fail(
-    `${i.sub === undefined ? "no subcommand" : `unknown subcommand ${i.sub}`}: record | upload | show`,
-    d,
-  );
-}
+export { record, upload };

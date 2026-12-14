@@ -109,3 +109,21 @@ export const drift = (
       .map(([k]) => k),
   };
 };
+
+/** A file's hashes, as computed here or as a host gave them (null: not given). */
+export interface Hashes {
+  readonly sha256: string | null;
+  readonly md5: string | null;
+}
+
+/**
+ * The kinds of hash where the host's differs from the one computed here, compared on every kind the
+ * host gave; null when it gave none, so nothing could be checked.
+ */
+export const hashMismatches = (
+  local: Hashes,
+  host: Hashes,
+): readonly ("sha256" | "md5")[] | null => {
+  const given = (["sha256", "md5"] as const).filter((k) => host[k] !== null);
+  return given.length === 0 ? null : given.filter((k) => host[k] !== local[k]);
+};

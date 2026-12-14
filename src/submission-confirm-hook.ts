@@ -3,8 +3,11 @@
  * PreToolUse on `Bash` (`plugin/hooks/hooks.json`): a command that sends a submission — `paperlint
  * submission new|update` with `--save` or `--submit` — runs only when the person has said yes, in an
  * `AskUserQuestion` asked since the last send, to a question naming the paper folder (its full path)
- * and the sha256 of the PDF it sends. An upload of the artifact, `paperlint artifact upload … --save`,
- * is a send too: the question names the paper folder and the sha256 of the file it uploads.
+ * and the sha256 of the PDF it sends. A write to the artifact's host, `paperlint artifact upload|link
+ * … --save`, is a send too: the question names the paper folder, the sha256 of the file it uploads
+ * (a link uploads none), the host, the container (or, for a create, the collection) and the action —
+ * `upload-create`, `upload-replace` or `link` — and no other action, so a yes for one write never
+ * opens another. One command holding both an artifact send and a submission send is refused.
  * A command that names a portal's host runs only after a yes to a question naming that host and the
  * command's first 60 characters. Without the yes the command is refused (`"permissionDecision":
  * "deny"`), and the reason tells the agent exactly what to ask. Anything else: no output.
@@ -70,6 +73,17 @@ import { paperPreset, type PresetDeps } from "./presets.ts";
 import { paperPdf } from "./submission.ts";
 import { lintExceptionLines, lintSummary } from "./domain/submission-lint.ts";
 import type { SubmissionLintResult } from "./ports/submission-lint.ts";
+import type { ZipCodec } from "./ports/zip.ts";
+import {
+  ARTIFACT_ACTIONS,
+  describeUpload,
+  HOW_TO_ASK_UPLOAD,
+  MIXED_LINE,
+  NOT_UPLOADED,
+  uploadAt,
+  type ArtifactAction,
+  type Upload,
+} from "./submission-confirm-artifact.ts";
 
 /** One simple command of a command line, as a shell parser reads it (vigiles' `leafCommandsNormalized`). */
 interface ShellLeaf {
@@ -94,8 +108,10 @@ export type ConfirmDeps<T = SubmissionLintResult> = PresetDeps & {
    * `--pdf` the send names (null for the defaults), or null when they do not parse cleanly.
    */
   readonly readSend: (words: readonly string[]) => Send | null;
-  /** The words after `artifact`, read the same way: the paper and the file an upload names, or null. */
+  /** The words after `artifact`, read the same way: the paper, the file, the host and the container, or null. */
   readonly readUpload: (words: readonly string[]) => Upload | null;
+  /** Reads the entries of an artifact zip, for the ones the leak guard cannot read as text. */
+  readonly zip: Pick<ZipCodec, "entries">;
   readonly lintPaper: (paperDir: string, cwd: string) => T;
 };
 
@@ -139,19 +155,6 @@ function allLeaves(
   ];
 }
 
-/**
- * Where a `paperlint artifact … upload … --save` stands in one command's words; -1 for none. The CLI
- * reads the subcommand wherever the flags leave it (`artifact --to osf upload …`), so any `upload`
- * after `artifact` counts here; `readUpload`, the CLI's own parser, then reads the words, and words
- * it cannot read cleanly are refused rather than let through.
- */
-const uploadAt = (l: ShellLeaf): number =>
-  l.hasFlag("save")
-    ? l.args.findIndex(
-        (x, i) => x === "artifact" && l.args.slice(i + 1).includes("upload"),
-      )
-    : -1;
-
 /** A `paperlint submission new|update` with `--save` or `--submit`, or an upload that saves, in the words of one command. */
 function isSend(l: ShellLeaf): boolean {
   const at = l.args.indexOf("submission");
@@ -171,14 +174,8 @@ export interface Send {
   readonly allowLintErrors?: string | undefined;
 }
 
-/** One `artifact upload --save`: the paper (null for the current folder), the file, and where it goes. */
-export interface Upload {
-  readonly paper: string | null;
-  readonly artifact: string;
-  /** The host's name (`--to`) and the project on it (`--node`). */
-  readonly host: string;
-  readonly project: string;
-}
+/** Two sends of different kinds in one command's words: refused, so neither one's yes is read for the other. */
+const MIXED = Symbol("mixed");
 
 /** Programs that change the directory the rest of the command line runs in. */
 const MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
@@ -191,25 +188,28 @@ const MOVES: ReadonlySet<string> = new Set(["cd", "pushd", "popd"]);
 function sendsIn(
   leaves: readonly ShellLeaf[],
   deps: Pick<ConfirmDeps, "readSend" | "readUpload">,
-): readonly (Send | Upload | null)[] {
-  return leaves.flatMap((l, n) => {
-    const at = l.args.findIndex(
-      (x, i) =>
-        x === "submission" && /^(?:new|update)$/u.test(l.args[i + 1] ?? ""),
-    );
-    const sends = at >= 0 && l.hasFlag("save", "submit");
-    const up = uploadAt(l);
-    if (!sends && up < 0) return [];
-    const moved = leaves
-      .slice(0, n + 1)
-      .some((x) => MOVES.has(x.head) || x.chdir !== null);
-    if (moved) return [null];
-    return [
-      sends
-        ? deps.readSend(l.args.slice(at + 1))
-        : deps.readUpload(l.args.slice(up + 1)),
-    ];
-  });
+): readonly (Send | Upload | typeof MIXED | null)[] {
+  return leaves.flatMap(
+    (l, n): readonly (Send | Upload | typeof MIXED | null)[] => {
+      const at = l.args.findIndex(
+        (x, i) =>
+          x === "submission" && /^(?:new|update)$/u.test(l.args[i + 1] ?? ""),
+      );
+      const sends = at >= 0 && l.hasFlag("save", "submit");
+      const up = uploadAt(l);
+      if (!sends && up < 0) return [];
+      if (sends && up >= 0) return [MIXED];
+      const moved = leaves
+        .slice(0, n + 1)
+        .some((x) => MOVES.has(x.head) || x.chdir !== null);
+      if (moved) return [null];
+      return [
+        sends
+          ? deps.readSend(l.args.slice(at + 1))
+          : deps.readUpload(l.args.slice(up + 1)),
+      ];
+    },
+  );
 }
 
 /** The words of the commands that may name a host: those with a dot, lowercased. */
@@ -282,8 +282,12 @@ function factsLines(
  */
 interface Named {
   readonly folder: string;
-  readonly sha: string;
+  /** None for a link: it uploads no file. */
+  readonly sha?: string;
   readonly project?: string;
+  /** An artifact send's host and action: the question names both, and no other action. */
+  readonly host?: string;
+  readonly action?: ArtifactAction;
   readonly lintException?: readonly string[];
 }
 
@@ -294,22 +298,6 @@ interface Described {
   /** An artifact upload, not a submission. */
   readonly upload?: true;
   readonly blocked?: true;
-}
-
-/** One upload, described: the paper, the file it uploads and its sha256, and where it goes. */
-function describeUpload(u: Upload, cwd: string, files: Files): Described {
-  const paperDir = resolve(cwd, u.paper ?? ".");
-  const bytes = files.readBytes(callerPath(resolve(cwd, u.artifact)));
-  const sha = bytes === null ? null : sha256Hex(bytes).slice(0, SHA_SHOWN);
-  return {
-    upload: true,
-    named: sha === null ? null : { folder: paperDir, sha, project: u.project },
-    lines: [
-      `paper folder: ${paperDir}`,
-      `artifact: ${u.artifact}${sha === null ? " — NOT FOUND" : `, sha256 ${sha}`}`,
-      `to: ${u.host} project ${u.project}`,
-    ],
-  };
 }
 
 /** One send, described: the paper, the PDF as the command resolves it, what the build saw. */
@@ -357,7 +345,8 @@ function describe(
   cwd: string,
   deps: HookDeps,
 ): MaybePromise<Described> {
-  if ("artifact" in send) return describeUpload(send, cwd, deps.files);
+  if ("artifact" in send)
+    return { upload: true, ...describeUpload(send, cwd, deps, SHA_SHOWN) };
   const paperDir = resolve(cwd, send.paper ?? ".");
   const described = describePaper(send, cwd, paperDir, deps);
   const reason = send.allowLintErrors;
@@ -412,14 +401,6 @@ const UNRESOLVED =
 
 const NOT_SENT = "Not run: this sends the paper to the venue's portal";
 const NAMES_PORTAL = "Not run: this command names a venue's submission portal";
-const NOT_UPLOADED = "Not run: this uploads the paper's artifact to its host";
-
-/** What to ask before an artifact upload. */
-const HOW_TO_ASK_UPLOAD = [
-  "Ask the person with AskUserQuestion first, then run this command again. In the question, give the paper folder (the full path), the artifact's file and sha256, and the project, as written above.",
-  'Options: "Yes, upload it" and "No". One yes lets one upload through.',
-].join("\n");
-
 /** Whether every send of a command is an artifact upload: then it is asked about as one. */
 const onlyUploads = (described: readonly Described[]): boolean =>
   described.every((d) => d.upload === true);
@@ -585,13 +566,22 @@ function takeYes(
   return found !== undefined && isYes(found) ? new Set([...taken, at]) : null;
 }
 
-/** What a yes to one send must name: its sha256 (any case), its folder (the whole path, as written) and its project. */
+/** Whether a question names `action` and none of the other artifact actions. */
+const namesOnlyAction = (question: string, action: ArtifactAction): boolean =>
+  ARTIFACT_ACTIONS.every((a) => namesWhole(question, a) === (a === action));
+
+/**
+ * What a yes to one send must name: its sha256 (any case), its folder (the whole path, as written),
+ * its project, and for an artifact send its host and its action, and no other action.
+ */
 const namesSend =
   (s: Named): Needs =>
   (question) =>
-    hasAll(question, [s.sha]) &&
-    namesWhole(question, s.folder) &&
-    (s.project === undefined || namesWhole(question, s.project)) &&
+    (s.sha === undefined || hasAll(question, [s.sha])) &&
+    [s.folder, s.project, s.host].every(
+      (w) => w === undefined || namesWhole(question, w),
+    ) &&
+    (s.action === undefined || namesOnlyAction(question, s.action)) &&
     (s.lintException?.every((line) => question.includes(line.trim())) ?? true);
 
 /** What a yes to a command that names a portal must name: the host (any case) and the command's start, literally. */
@@ -626,9 +616,12 @@ function describedSends(
   const sends = /[`$]/u.test(command)
     ? []
     : sendsIn(deps.shellLeaves(command), deps);
-  return (sends.length === 0 ? [null] : sends).map((x) =>
-    x === null ? { named: null, lines: [UNRESOLVED] } : describe(x, cwd, deps),
-  );
+  return (sends.length === 0 ? [null] : sends).map((x) => {
+    if (x === MIXED) return { named: null, blocked: true, lines: [MIXED_LINE] };
+    return x === null
+      ? { named: null, lines: [UNRESOLVED] }
+      : describe(x, cwd, deps);
+  });
 }
 
 /** The refusal of a send whose PDF is not known or not there: there is no sha256 to ask about. */
