@@ -77,6 +77,30 @@ async function viewChecked(
   return 1;
 }
 
+/** A create the host file records as started and never answered: a link now would hide it. */
+const pendingCreate = (
+  hf: HostFile | null,
+  unit: string,
+  name: string,
+  path: string,
+): string | null =>
+  hf?.intent === undefined || hf.datasetId !== undefined
+    ? null
+    : `${path} records a ${unit} create started ${hf.intent.startedAt} that never answered: find it on ${name} and record it before making a link`;
+
+/** The host file at `path`, refused while it records a create that never answered. */
+function settledHostFile(
+  path: string,
+  d: ArtifactDeps,
+  unit: string,
+  name: string,
+): Result<HostFile | null, string> {
+  const hf = readHostFile(path, d);
+  if (!hf.ok) return hf;
+  const pending = pendingCreate(hf.value, unit, name, path);
+  return pending === null ? hf : err(pending);
+}
+
 /** The container `--node` names, checked against the host file's: or why it is not the one. */
 function nodeOf(
   i: ArtifactInput,
@@ -107,7 +131,7 @@ function linkRun(i: ArtifactInput, d: ArtifactDeps): Result<LinkRun, string> {
   if (!h.ok) return h;
   const paperDir = resolve(d.cwd, i.operands[0] ?? ".");
   const path = hostFilePath(paperDir);
-  const hf = readHostFile(path, d);
+  const hf = settledHostFile(path, d, h.value.host.unit, String(i.to));
   if (!hf.ok) return hf;
   const node = nodeOf(i, h.value.host, hf.value, path);
   if (!node.ok) return node;

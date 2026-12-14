@@ -202,6 +202,25 @@ test("🔴 link: a recorded link the host no longer holds is refused, never made
   expect(gone.out.at(-1)).toContain(`Recorded: ${LINK.link}; now: none.`);
 });
 
+test("🔴 link: a create that never answered is refused, not overwritten by --node", async () => {
+  const pending = {
+    ...BLIND_PAPER,
+    [HOST_AT]:
+      '{"version":1,"host":"dv","intent":{"nonce":"n1","startedAt":"2026-12-14T07:00:00Z"}}',
+  };
+  const r = await runBlind({ ...LINK_IN, save: true }, pending);
+  // Guards: an unresolved create stops the link before any request, and the host file keeps its intent.
+  expect([r.code, r.asked, r.hostFile]).toEqual([
+    2,
+    [],
+    {
+      version: 1,
+      host: "dv",
+      intent: { nonce: "n1", startedAt: "2026-12-14T07:00:00Z" },
+    },
+  ]);
+});
+
 test("link and a host file with no dataset id: --node is taken, and printed when it is missing; another host's such file is refused", async () => {
   const bare = { ...BLIND_PAPER, [HOST_AT]: '{"version":1,"host":"dv"}' };
   const noNode = await runBlind({ sub: "link" }, BLIND_PAPER);
