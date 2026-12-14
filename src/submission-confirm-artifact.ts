@@ -75,7 +75,55 @@ export interface UploadNamed {
   readonly host: string;
   readonly action: ArtifactAction;
   readonly sha?: string;
+  /** The artifact's file as the command names it: an operand, never the action. */
+  readonly file?: string;
 }
+
+/** `text` as a literal inside a regular expression. */
+const literal = (text: string): string =>
+  text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+
+/** The pattern of `word` standing whole: no word character, dot or hyphen on either side. */
+const wholeWord = (word: string): string =>
+  `(?<![\\w.-])${literal(word)}(?![\\w.-])`;
+
+/**
+ * Whether a question names `word` (a folder, a project id) and not a longer one that starts with it
+ * (`/w/paper` is not `/w/paper2` or `/w/paper.old`), nor one it ends: the whole word, case-sensitive.
+ */
+export const namesWhole = (question: string, word: string): boolean =>
+  new RegExp(wholeWord(word), "u").test(question);
+
+/** What a question about an artifact send carries besides its action: the folder, the container, the file. */
+export interface Operands {
+  readonly folder: string;
+  readonly project?: string;
+  readonly file?: string;
+}
+
+/**
+ * The question without the operands it must carry, so an action word inside a path (`/w/link/p`) is
+ * not read as an action. An operand that is itself an action word stays: removing it would remove
+ * the action too, so such a question fails closed.
+ */
+const withoutOperands = (question: string, o: Operands): string =>
+  [o.folder, o.project, o.file].reduce<string>(
+    (q, w) =>
+      w === undefined || ARTIFACT_ACTIONS.some((a) => a === w)
+        ? q
+        : q.replace(new RegExp(wholeWord(w), "gu"), " "),
+    question,
+  );
+
+/** Whether a question names `action` and none of the other artifact actions, outside its operands. */
+export const namesOnlyAction = (
+  question: string,
+  o: Operands,
+  action: ArtifactAction,
+): boolean => {
+  const asked = withoutOperands(question, o);
+  return ARTIFACT_ACTIONS.every((a) => namesWhole(asked, a) === (a === action));
+};
 
 /** The entries the leak guard does not read, as one line for the person. */
 function unscannedLine(
@@ -107,7 +155,7 @@ export function describeUpload(
   const guard =
     u.guarded && bytes !== null ? [unscannedLine(deps.zip, bytes)] : [];
   return {
-    named: sha === null ? null : { ...key, sha },
+    named: sha === null ? null : { ...key, sha, file: u.artifact },
     lines: [
       `paper folder: ${folder}`,
       `artifact: ${u.artifact}${sha === null ? " — NOT FOUND" : `, sha256 ${sha}`}`,

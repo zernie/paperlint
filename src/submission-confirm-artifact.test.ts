@@ -195,6 +195,37 @@ test("🔴 a yes for one action, or one host, never opens another", () => {
   expect(dv(osf, REPLACE_DV)).toMatch(/^Not run: this uploads/u);
 });
 
+test.each(["link", "upload-create", "upload"])(
+  "🔴 a folder with %s in its path: the upload yes still opens it, and an action named outside the path still opens neither",
+  (word) => {
+    const at = `papers/${word}/p`;
+    const files = { "/w/a.zip": DVZIP, [`/w/papers/${word}/a.zip`]: DVZIP };
+    const run = (lines: readonly string[], command: string) =>
+      submissionConfirm(
+        payload(command),
+        memoryFiles({ [T]: `${lines.join("\n")}\n`, ...files }),
+      )?.hookSpecificOutput.permissionDecisionReason ?? null;
+    const replace = REPLACE_DV.replace("papers/p", at);
+    const link = LINK_DV.replace("papers/p", at);
+    const folder = `/w/${at}`;
+    const upload = yesTo(
+      `upload-replace papers/${word}/a.zip (sha256 ${DVZIP_SHA}, paper folder ${folder}) to dataverse dataset 42?`,
+    );
+    // Guards: an action word inside the folder or the file's path is not the action the question names.
+    expect(
+      run(upload, replace.replace(" a.zip ", ` papers/${word}/a.zip `)),
+    ).toBe(null);
+    // Guards: the upload's yes still does not open the link to the same dataset.
+    expect(run(upload, link)).toMatch(/^Not run: this uploads/u);
+    const both = yesTo(
+      `upload-replace a.zip (sha256 ${DVZIP_SHA}) and then link, dataverse dataset 42, paper folder ${folder}?`,
+    );
+    // Guards: a question naming two actions outside the path opens neither.
+    expect(run(both, replace)).toMatch(/^Not run/u);
+    expect(run(both, link)).toMatch(/^Not run/u);
+  },
+);
+
 test.each([
   "npx paperlint artifact link --to dataverse --node 42 papers/p",
   "npx paperlint artifact upload --to dataverse a.zip papers/p",

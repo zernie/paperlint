@@ -75,10 +75,11 @@ import { lintExceptionLines, lintSummary } from "./domain/submission-lint.ts";
 import type { SubmissionLintResult } from "./ports/submission-lint.ts";
 import type { ZipCodec } from "./ports/zip.ts";
 import {
-  ARTIFACT_ACTIONS,
   describeUpload,
   HOW_TO_ASK_UPLOAD,
   MIXED_LINE,
+  namesOnlyAction,
+  namesWhole,
   NOT_UPLOADED,
   uploadAt,
   type ArtifactAction,
@@ -288,6 +289,8 @@ interface Named {
   /** An artifact send's host and action: the question names both, and no other action. */
   readonly host?: string;
   readonly action?: ArtifactAction;
+  /** An artifact send's file as the command names it: an operand the question carries. */
+  readonly file?: string;
   readonly lintException?: readonly string[];
 }
 
@@ -532,17 +535,6 @@ const isYes = (a: Answer): boolean => /^yes\b/iu.test(a.answer.trim());
 const hasAll = (text: string, keys: readonly string[]): boolean =>
   keys.every((k) => text.toLowerCase().includes(k.toLowerCase()));
 
-/** `text` as a literal inside a regular expression. */
-const literal = (text: string): string =>
-  text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
-
-/**
- * Whether a question names `word` (a folder, a project id) and not a longer one that starts with it
- * (`/w/paper` is not `/w/paper2` or `/w/paper.old`), nor one it ends: the whole word, case-sensitive.
- */
-const namesWhole = (question: string, word: string): boolean =>
-  new RegExp(`(?<![\\w.-])${literal(word)}(?![\\w.-])`, "u").test(question);
-
 /** A question a yes must have been given to: what a send or a portal command needs it to name. */
 type Needs = (question: string) => boolean;
 
@@ -566,10 +558,6 @@ function takeYes(
   return found !== undefined && isYes(found) ? new Set([...taken, at]) : null;
 }
 
-/** Whether a question names `action` and none of the other artifact actions. */
-const namesOnlyAction = (question: string, action: ArtifactAction): boolean =>
-  ARTIFACT_ACTIONS.every((a) => namesWhole(question, a) === (a === action));
-
 /**
  * What a yes to one send must name: its sha256 (any case), its folder (the whole path, as written),
  * its project, and for an artifact send its host and its action, and no other action.
@@ -581,7 +569,7 @@ const namesSend =
     [s.folder, s.project, s.host].every(
       (w) => w === undefined || namesWhole(question, w),
     ) &&
-    (s.action === undefined || namesOnlyAction(question, s.action)) &&
+    (s.action === undefined || namesOnlyAction(question, s, s.action)) &&
     (s.lintException?.every((line) => question.includes(line.trim())) ?? true);
 
 /** What a yes to a command that names a portal must name: the host (any case) and the command's start, literally. */
