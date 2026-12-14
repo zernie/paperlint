@@ -131,6 +131,9 @@ npx paperlint artifact upload --to dataverse artifact.zip --node 1234567 papers/
   repeated, and the refusal says where to look for the draft (MyData). Once the dataset exists, an
   upload without `--node` is refused and prints the `--node` to use: the target is always on the
   command line, never read from a file.
+  Its fields: `version` (`1`), `host`, and, each optional, `intent` (`{ nonce, startedAt }`, an ISO
+  instant in UTC), `datasetId` (digits), `persistentId`, `reviewLink` (`{ link, token }`); any other
+  key is refused. [`artifact/host-file`](rules/artifact/host-file.md) reads it at lint time.
 - **The zip is stored whole.** Dataverse unpacks a plain zip into its entries, so paperlint wraps it
   in a stored (uncompressed) zip; the host keeps the inner zip and its md5, which must equal the local
   one or no record is written. A later upload replaces the recorded file while the draft holds it.

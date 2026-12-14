@@ -41,10 +41,11 @@ describe("the artifact rules", () => {
     expect(counts("{")).toEqual([0, 0]);
   });
 
-  it("the level: both on, as errors — silent for a paper that declares no artifact", () => {
+  it("the level: all on, as errors — silent for a paper that declares no artifact, or keeps no host file", () => {
     expect(ARTIFACT_RULE_LEVELS).toEqual({
       "artifact/required-files": "error",
       "artifact/promised": "error",
+      "artifact/host-file": "error",
     });
   });
 });

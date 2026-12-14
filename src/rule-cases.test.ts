@@ -854,6 +854,23 @@ const CASES: Readonly<Record<string, RuleCases>> = {
     // The upload of the numbers the paper prints.
     silent: withUpload("64"),
   },
+  // A host file with a key `paperlint artifact upload` does not know.
+  "artifact/host-file": {
+    reports: {
+      tree: paper(tex("x"), {
+        [`${P}/submission/artifact-host.json`]:
+          '{ "version": 1, "host": "dataverse", "datasetID": "42" }\n',
+      }),
+      file: `${P}/PIPELINE-STATUS.md`,
+      severity: 2,
+      line: 1,
+    },
+    // The same file with the key spelt as the command writes it.
+    silent: paper(tex("x"), {
+      [`${P}/submission/artifact-host.json`]:
+        '{ "version": 1, "host": "dataverse", "datasetId": "42" }\n',
+    }),
+  },
   // A paper that requires README and LICENSE of an artifact holding only a README.
   "artifact/required-files": {
     reports: {
